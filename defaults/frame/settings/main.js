@@ -2,7 +2,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, Scrollbar, InputState, Input, Popup } from "gpui-base";
-import { hc, exec, run, theme, themes, fonts, updates, telemetry, settings, layout, layoutOptions, unavailableLayoutOptions, layouts, shared, appHome, readTextFile, writeTextFile, playSound, props, closeOverlay, notify, window } from "herdr";
+import { hc, exec, run, theme, themes, fonts, updates, remoteStatus, telemetry, settings, layout, layoutOptions, unavailableLayoutOptions, layouts, shared, appHome, readTextFile, writeTextFile, playSound, props, closeOverlay, notify, window } from "herdr";
 
 const I = (name) => `frame/settings/${name}.svg`;
 
@@ -13,6 +13,7 @@ const SECTIONS = [
   { id: "alerts", title: "Alerts", icon: "bell" },
   { id: "updates", title: "Updates", icon: "refresh" },
   { id: "privacy", title: "Privacy", icon: "shield" },
+  { id: "remote", title: "Remote", icon: "remote" },
 ];
 
 const LOOKS = { main: "Herdr", terminals: "Terminals", win98: "Herdr 98" };
@@ -97,7 +98,7 @@ export default class Settings extends View {
           const { title, preview } = JSON.parse((await readTextFile(`${appHome()}/layouts/${name}.json`)) ?? "{}");
           if (typeof preview === "string" && preview) previews[name] = preview;
           if (typeof title === "string" && title.trim()) titles[name] = title.trim();
-        } catch {}
+        } catch { }
       }
       if (this.previewsOf !== key) return;
       this.previews = previews;
@@ -487,38 +488,38 @@ export default class Settings extends View {
         themes()
           .filter((x) => Boolean(x.light) === light && (x.name === shared("layout") || !layouts().includes(x.name)))
           .map(({ name, colors: c }) => {
-          const on = name === current;
-          const label = name.replace(/[-_]+/g, " ").replace(/(^|\s)\p{L}/gu, (initial) => initial.toUpperCase());
-          const dot = (color) => div().w(6).h(6).rounded(3).bg(color);
-          return this.pickerTile(t, on)
-            .id(`st-t-${name}`)
-            .role("button")
-            .accessibility_label(label)
-            .aria_selected(on)
-            .tooltip(label)
-            .w(90)
-            .on_click((_e, cx) => {
-              run("app.theme", { name });
-              cx.notify();
-            })
-            .child(
-              v_flex()
-                .h(30)
-                .w_full()
-                .p(5)
-                .justify_end()
-                .gap(3)
-                .rounded(6)
-                .border_1()
-                .border_color(t.border)
-                .bg(c.background)
-                .child(div().h(3).w(36).rounded(2).bg(c.terminal_foreground))
-                .child(h_flex().gap(4).child(dot(c.accent)).child(dot(c.ansi1)).child(dot(c.ansi2)).child(dot(c.ansi3)).child(dot(c.ansi5))),
-            )
-            .child(
-              div().w_full().truncate().text_center().text_size(11).text_color(on ? t.foreground : t.muted).child(label),
-            );
-        }),
+            const on = name === current;
+            const label = name.replace(/[-_]+/g, " ").replace(/(^|\s)\p{L}/gu, (initial) => initial.toUpperCase());
+            const dot = (color) => div().w(6).h(6).rounded(3).bg(color);
+            return this.pickerTile(t, on)
+              .id(`st-t-${name}`)
+              .role("button")
+              .accessibility_label(label)
+              .aria_selected(on)
+              .tooltip(label)
+              .w(90)
+              .on_click((_e, cx) => {
+                run("app.theme", { name });
+                cx.notify();
+              })
+              .child(
+                v_flex()
+                  .h(30)
+                  .w_full()
+                  .p(5)
+                  .justify_end()
+                  .gap(3)
+                  .rounded(6)
+                  .border_1()
+                  .border_color(t.border)
+                  .bg(c.background)
+                  .child(div().h(3).w(36).rounded(2).bg(c.terminal_foreground))
+                  .child(h_flex().gap(4).child(dot(c.accent)).child(dot(c.ansi1)).child(dot(c.ansi2)).child(dot(c.ansi3)).child(dot(c.ansi5))),
+              )
+              .child(
+                div().w_full().truncate().text_center().text_size(11).text_color(on ? t.foreground : t.muted).child(label),
+              );
+          }),
       );
   }
 
@@ -744,7 +745,7 @@ export default class Settings extends View {
         if (action === "rename") args.push(name.trim());
         const r = await hc(args);
         let payload = null;
-        try { payload = JSON.parse(r.stdout || r.stderr); } catch {}
+        try { payload = JSON.parse(r.stdout || r.stderr); } catch { }
         if (r.code !== 0) throw new Error(payload?.error?.message || (r.stderr || r.stdout || "It didn't work.").trim());
         const message = action === "update"
           ? `Updated ${machine}${payload?.version ? ` to hc ${payload.version}` : ""}; its terminals kept running.`
@@ -942,11 +943,11 @@ export default class Settings extends View {
     const statusDot = div().w(7).h(7).rounded(4).bg(t.ansi2);
     const localControl = hasWsl
       ? h_flex()
-          .gap(8)
-          .items_center()
-          .child(this.wslButton(t))
-          .when(pendingRestart, (el) => el.child(restartBtn))
-          .when(connected, (el) => el.child(statusDot))
+        .gap(8)
+        .items_center()
+        .child(this.wslButton(t))
+        .when(pendingRestart, (el) => el.child(restartBtn))
+        .when(connected, (el) => el.child(statusDot))
       : statusDot;
     const rows = [
       this.row(t, "This computer", localAbout, localControl).id("st-local-machine"),
@@ -970,10 +971,10 @@ export default class Settings extends View {
     const file = (f) => (f ? f.split(/[\\/]/).pop() : "Herdr's sound");
     return this.group(t, "Sounds", [
       this.row(
-          t,
-          "Play sounds",
-          "When an agent needs you, and when one finishes while you're not looking. A note shows in the corner either way.",
-          this.toggle(t, "st-sounds", on, (_e, cx) => this.change((p) => (p.sounds = { ...(p.sounds ?? {}), enabled: !on }), cx)),
+        t,
+        "Play sounds",
+        "When an agent needs you, and when one finishes while you're not looking. A note shows in the corner either way.",
+        this.toggle(t, "st-sounds", on, (_e, cx) => this.change((p) => (p.sounds = { ...(p.sounds ?? {}), enabled: !on }), cx)),
       ),
       this.row(t, "An agent needs you", file(sounds.blocked), this.button(t, "st-play-blocked", "Play", () => playSound("blocked"))),
       this.row(t, "An agent finished", file(sounds.done), this.button(t, "st-play-done", "Play", () => playSound("done"))),
@@ -1001,10 +1002,10 @@ export default class Settings extends View {
     const check = u.checking
       ? div().px(12).py(5).text_size(13).text_color(t.dim).child("Checking…")
       : this.button(t, "st-check-updates", "Check now", (_e, cx) => {
-          this.asked = Date.now();
-          run("app.check_updates");
-          cx.notify();
-        });
+        this.asked = Date.now();
+        run("app.check_updates");
+        cx.notify();
+      });
     const primary = (id, label, f) =>
       div().id(id).px(12).py(5).rounded(7).cursor_pointer().bg(t.accent).text_color(t.accent_foreground).text_size(13).font_semibold().hover((s) => s.opacity(0.9)).on_click(f).child(label);
     const disabled = "Updates are turned off by HERDR_APP_NO_UPDATE.";
@@ -1102,24 +1103,24 @@ export default class Settings extends View {
     const why = s?.off_because ? `Off for now: ${s.off_because} is set where Herdr started.` : null;
     const rows = [
       this.row(
-          t,
-          "Share anonymous usage data",
-          why ?? "Once a day: which agents and features you use, how many spaces and tabs, your system and Herdr's version. Never what's in your terminals, never names of files, folders or projects.",
-          this.toggle(t, "st-telemetry", on, (_e, cx) =>
-            this.change((p) => {
-              if (on) p.telemetry = false;
-              else delete p.telemetry;
-            }, cx),
-          ),
+        t,
+        "Share anonymous usage data",
+        why ?? "Once a day: which agents and features you use, how many spaces and tabs, your system and Herdr's version. Never what's in your terminals, never names of files, folders or projects.",
+        this.toggle(t, "st-telemetry", on, (_e, cx) =>
+          this.change((p) => {
+            if (on) p.telemetry = false;
+            else delete p.telemetry;
+          }, cx),
+        ),
       ),
       this.row(
-          t,
-          "What we send",
-          s && !s.sends ? "This build never sends: it's built from source. You can still see what a release would send." : "Exactly what leaves your computer, word for word.",
-          this.button(t, "st-telemetry-show", this.showData ? "Hide" : "Show", (_e, cx) => {
-            this.showData = !this.showData;
-            cx.notify();
-          }),
+        t,
+        "What we send",
+        s && !s.sends ? "This build never sends: it's built from source. You can still see what a release would send." : "Exactly what leaves your computer, word for word.",
+        this.button(t, "st-telemetry-show", this.showData ? "Hide" : "Show", (_e, cx) => {
+          this.showData = !this.showData;
+          cx.notify();
+        }),
       ),
     ];
     if (!this.showData) return this.group(t, "Usage data", rows);
@@ -1131,6 +1132,28 @@ export default class Settings extends View {
   }
 
   // ----------------------------------------------------------------------
+
+  remote(t) {
+    const st = remoteStatus();
+    const modeGroup = (key, title, blurb) => {
+      const m = st[key];
+      const on = Boolean(this.person?.[key]?.enabled);
+      const viewers = (m.viewers ?? []).map((v) => v.identity ?? v.host).join(", ");
+      const status = m.running
+        ? `Running on port ${m.port ?? "?"}${m.viewers?.length ? ` · ${key === "remote_control" ? "driving" : "watching"}: ${viewers}` : " · no browsers yet"}`
+        : on ? "Starting…" : "Off";
+      return this.group(t, title, [
+        this.row(t, title, `${blurb} ${status}`, h_flex().gap(8).items_center()
+          .child(this.button(t, `st-remote-open-${key}`, "Open in browser", () => run("remote.open", { mode: key })))
+          .child(this.toggle(t, `st-remote-${key}`, on, (_e, cx) => this.change((p) => {
+            p[key] = { ...(p[key] ?? {}), enabled: !on };
+          }, cx)))),
+      ]);
+    };
+    return v_flex().w_full().gap(26)
+      .child(modeGroup("remote_view", "Remote view", "Watch this window in a browser (no input)."))
+      .child(modeGroup("remote_control", "Remote control", "Watch and drive this window from a browser. Anyone who can open it can run commands as you."));
+  }
 
   render(cx) {
     const t = theme();
@@ -1237,13 +1260,15 @@ export default class Settings extends View {
                       ? this.look(t, cx)
                       : this.section === "keyboard"
                         ? this.keyboard(t)
-                      : this.section === "machines"
-                        ? this.machines(t)
-                      : this.section === "alerts"
-                        ? this.alerts(t)
-                        : this.section === "privacy"
-                          ? this.privacy(t)
-                          : this.updates(t),
+                        : this.section === "machines"
+                          ? this.machines(t)
+                          : this.section === "alerts"
+                            ? this.alerts(t)
+                            : this.section === "privacy"
+                              ? this.privacy(t)
+                              : this.section === "remote"
+                                ? this.remote(t)
+                                : this.updates(t),
                   ),
               ),
           )

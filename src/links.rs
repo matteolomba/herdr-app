@@ -463,6 +463,13 @@ where
 
 /// Hands the target to the system's default handler.
 pub fn open(target: &Target) {
+    if let Target::Url(url) = target
+        && (url.starts_with("http://") || url.starts_with("https://"))
+        && crate::remote_view::control_connected()
+    {
+        crate::remote_view::broadcast_open(url);
+        return;
+    }
     let arg = match target {
         Target::Url(u) => std::ffi::OsStr::new(u),
         Target::File(p) => p.as_os_str(),

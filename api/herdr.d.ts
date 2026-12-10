@@ -418,6 +418,23 @@ export function telemetry(): {
   last_sent: { at: number; report: Record<string, unknown> } | null;
 } | null;
 
+/** Browser remote view/control state, per mode. `running` mirrors the settings
+ *  `enabled` switch unless started/stopped by command for this run. `viewers`
+ *  lists connected browsers (identity is display-only). */
+export function remoteStatus(): { view: RemoteModeStatus; control: RemoteModeStatus };
+export interface RemoteModeStatus {
+  mode: string;
+  running: boolean;
+  bind?: string;
+  port?: number;
+  viewers: { viewer: number; mode: string; host: string; identity: string | null; connected_secs_ago: number; last_input_secs_ago: number | null }[];
+}
+/** Start a browser remote mode (delegates to the `remote.start` command;
+ *  overrides apply to this run only, never written to settings). */
+export function remoteStart(args?: { mode?: "view" | "control"; port?: number; bind?: string; allowed_hosts?: string[]; identity_header?: string }): null;
+/** Stop a browser remote mode (delegates to the `remote.stop` command). */
+export function remoteStop(args?: { mode?: "view" | "control" }): null;
+
 /** The explicit feedback draft. Sending is restricted to the app-owned feedback frame. */
 export function feedbackPreview(message: string, email: string, images?: number): { body: import("gpui-kit").HostValue; available: boolean };
 /** The clipboard's image, kept for the form (`path` for `image()`); null when it holds none. Frame-only. */
@@ -495,16 +512,16 @@ export function notify(n: {
 /** A Ctrl/Cmd-click on a terminal link, passed to the mod's link.js. */
 export interface LinkClick {
   link:
-    | { kind: "url"; raw: string; url: string }
-    | {
-        kind: "file";
-        raw: string;
-        path: string | null;
-        /** 1-based line from a plain path suffix, if present and valid. */
-        line?: number;
-        /** 1-based column from a plain path suffix, if present and valid and the line is valid. */
-        column?: number;
-      };
+  | { kind: "url"; raw: string; url: string }
+  | {
+    kind: "file";
+    raw: string;
+    path: string | null;
+    /** 1-based line from a plain path suffix, if present and valid. */
+    line?: number;
+    /** 1-based column from a plain path suffix, if present and valid and the line is valid. */
+    column?: number;
+  };
   source: {
     terminal: string;
     machine: string | null;

@@ -167,7 +167,7 @@ pub fn capture_rgba<C: gpui::AppContext>(
     window: gpui::AnyWindowHandle,
     cx: &mut C,
 ) -> anyhow::Result<image::RgbaImage> {
-    Ok(window.render_current_to_image(cx)?)
+    window.render_current_to_image(cx)
 }
 
 /// Encode one captured frame as PNG bytes (sRGB, perceptual), as
@@ -246,7 +246,7 @@ mod tests {
     fn encoded_png_round_trips_the_pixels() {
         let image = image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 20, 30, 255]));
         let bytes = encode_png(&image).unwrap();
-        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
         let mut reader = decoder.read_info().unwrap();
         let mut buf = vec![0u8; reader.output_buffer_size()];
         let info = reader.next_frame(&mut buf).unwrap();

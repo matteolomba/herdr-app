@@ -890,6 +890,7 @@ The main ones:
   `layout.reset {name?}` (reset a shipped layout and its clicks),
   `layout.clone {name, as?}` (duplicate, then switch; default `<name>-copy`).
 - App: `mod.clone {name, as?}` (duplicate; default `<name>-copy`), `mod.open {name}` (again: closes it), `overlay.close {id?}`, `app.help` (again: closes it), `app.palette` (again: closes it), `app.settings {section?}`
+- Remote browser: `remote.start {mode?, port?, bind?, allowed_hosts?, identity_header?}` starts serving this window over websocket (mode `view` watch-only or `control` watch-and-drive, both off by default in `remote_view`/`remote_control` settings); `remote.stop {mode?}` stops it and closes its browsers, `remote.open {mode?}` opens the page here and replies with its localhost URL, `remote.disconnect {mode?, viewer}` closes one browser by viewer id.
   (sections: `look`, `machines`, `alerts`, `updates`, `privacy`, and `keyboard` on macOS; Machines lists, updates, renames and removes ssh machines; settings edit the same files you do).
   `app.check_updates` (check on demand, including when automatic checks are off), `app.download_update` (stage a release reported by `updates().app.available`), `app.update_core` (a newer herdr-core of this generation, terminals kept;
   never one a package manager owns), `app.welcome`, `app.whats_new`, `app.feedback {message?, from?}` (from `"person"` or `"agent"`; opens a review window, where the person can paste up to 3 screenshots; never sends until the person clicks Send), `app.reset`,

@@ -66,4 +66,22 @@ Ordinary source builds collect locally while enabled but do not send, unless poi
 Telemetry being off does not stop update checks, mod network requests or feedback you choose to send.
 Feedback is drafted for you to review and send, not sent silently.
 
+## Remote browser (view/control)
+
+Both modes are off by default and bind loopback (`127.0.0.1`) unless you
+set `bind` in settings. There is no sign-in in the app: put the port
+behind a sign-in you control (a reverse proxy or tunnel), because
+`control` lets whoever connects drive this window and run anything as
+you. On a machine other people use, any local user can reach a loopback
+port, so do not enable these modes there.
+
+Every request must name `localhost` or a host in `allowed_hosts`, and a
+websocket upgrade must also carry an Origin in the same list. Host and
+Origin checks stop other web pages and DNS rebinding; they are not
+credentials — anyone who can reach the port and set those headers is in.
+`identity_header` only labels a viewer in status displays; it never
+grants access. In `view` mode input is dropped and clipboard and links
+never leave the machine; in `control` mode copies and http(s) link
+clicks go to the connected browsers instead of this machine.
+
 [Back to Herdr](../README.md)

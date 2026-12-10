@@ -689,7 +689,11 @@ impl TerminalView {
                         g.vt.write(&bytes);
                         let [clipboard, primary] = g.vt.take_clipboard();
                         if let Some(text) = clipboard {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            if crate::remote_view::control_connected() {
+                                crate::remote_view::broadcast_clipboard(&text);
+                            } else {
+                                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                            }
                         }
                         #[cfg(target_os = "linux")]
                         if let Some(text) = primary {
@@ -999,6 +1003,13 @@ impl TerminalView {
         }
     }
 
+    /// Pastes text supplied from elsewhere (browser remote control) as if
+    /// the person pasted it: bracketed-paste aware, same send path.
+    pub fn paste_text(&mut self, text: &str) {
+        let bytes = self.grid.borrow().vt.paste_bytes(text);
+        self.send(&bytes);
+    }
+
     /// Ctrl+V: a remote image, clipboard text on Windows, or the key itself.
     pub fn paste_image(&mut self, cx: &mut Context<Self>) {
         if self.send_image(cx) {
@@ -1030,6 +1041,10 @@ impl TerminalView {
         let Some(text) = self.grid.borrow().vt.selection_text() else {
             return false;
         };
+        if crate::remote_view::control_connected() {
+            crate::remote_view::broadcast_clipboard(&text);
+            return true;
+        }
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         #[cfg(target_os = "linux")]
         cx.write_to_primary(ClipboardItem::new_string(text));

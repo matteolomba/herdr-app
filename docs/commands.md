@@ -548,11 +548,48 @@ No arguments.
 
 ## `app.settings`
 
-Open Settings. Sections are look, machines, alerts, updates, privacy, and keyboard (macOS only).
+Open Settings. Sections are look, machines, alerts, updates, privacy, remote, and keyboard (macOS only).
 
 | Argument | Required |
 |---|---|
 | `section` | no |
+
+## `remote.start`
+
+Start browser remote view/control (mode view default; port/bind/allowed_hosts/identity_header override settings for this run only). Serves this window over websocket; the access gate is the sign-in in front.
+
+| Argument | Required |
+|---|---|
+| `mode` | no |
+| `port` | no |
+| `bind` | no |
+| `allowed_hosts` | no |
+| `identity_header` | no |
+
+## `remote.stop`
+
+Stop browser remote view/control (mode view default) and close its browsers.
+
+| Argument | Required |
+|---|---|
+| `mode` | no |
+
+## `remote.open`
+
+Open the browser remote page for a mode (mode view default) on this machine; replies with its localhost URL.
+
+| Argument | Required |
+|---|---|
+| `mode` | no |
+
+## `remote.disconnect`
+
+Close one connected browser in a remote mode by viewer id (remoteStatus lists them).
+
+| Argument | Required |
+|---|---|
+| `mode` | no |
+| `viewer` | yes |
 
 ## `app.check_updates`
 

@@ -1,0 +1,140 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Herdr remote (__MODE__)</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #111; }
+  #status {
+    position: fixed; top: 0; left: 0; z-index: 2;
+    color: #ddd; background: rgba(0,0,0,.55);
+    font: 13px system-ui, sans-serif; padding: 4px 10px;
+    border-radius: 0 0 8px 0; pointer-events: none;
+  }
+  #wrap { height: 100%; overflow: auto; display: grid; place-items: start center; }
+  canvas { image-rendering: pixelated; }
+</style>
+<div id="status">connecting…</div>
+<div id="wrap"><canvas id="c" tabindex="0"></canvas></div>
+<script>
+"use strict";
+const MODE = "__MODE__";
+const CONTROL = MODE === "control";
+const statusEl = document.getElementById("status");
+const canvas = document.getElementById("c");
+const ctx = canvas.getContext("2d");
+let pending = null; // {rects, w, h} awaiting its binary message
+let imgW = 0, imgH = 0;
+
+function setStatus(text) { statusEl.textContent = text; }
+
+function splitPngs(blob) {
+  // PNG mint: split concatenated PNG streams at each IEND chunk end.
+  const out = [];
+  let off = 0;
+  const view = new DataView(blob);
+  while (off < blob.byteLength) {
+    let p = off + 8;
+    for (;;) {
+      const len = view.getUint32(p);
+      const type = String.fromCharCode(...new Uint8Array(blob, p + 4, 4));
+      p += 12 + len;
+      if (type === "IEND") break;
+    }
+    out.push(blob.slice(off, p));
+    off = p;
+  }
+  return out;
+}
+
+async function drawFrame(header, blob) {
+  if (header.w !== canvas.width || header.h !== canvas.height) {
+    canvas.width = header.w; canvas.height = header.h;
+  }
+  imgW = header.w; imgH = header.h;
+  const pngs = splitPngs(blob);
+  for (let i = 0; i < header.rects.length && i < pngs.length; i++) {
+    const [x, y] = header.rects[i];
+    const bmp = await createImageBitmap(new Blob([pngs[i]], { type: "image/png" }));
+    ctx.drawImage(bmp, x, y);
+    bmp.close();
+  }
+}
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss://" : "ws://";
+  const ws = new WebSocket(proto + location.host + "/ws-" + MODE);
+  ws.binaryType = "arraybuffer";
+  setStatus(MODE + ": connecting…");
+  ws.onopen = () => {
+    setStatus(MODE + ": connected");
+    if (CONTROL) canvas.focus();
+  };
+  ws.onmessage = async (ev) => {
+    if (typeof ev.data === "string") {
+      const m = JSON.parse(ev.data);
+      if (m.t === "hello") {
+        setStatus(MODE + (m.identity ? " — " + m.identity : "") + (CONTROL ? "" : " (watch only)"));
+      } else if (m.t === "frame") {
+        pending = m;
+      } else if (m.t === "clipboard") {
+        try { await navigator.clipboard.writeText(m.text); } catch {}
+      } else if (m.t === "open") {
+        window.open(m.url, "_blank", "noopener");
+      } else if (m.t === "close") {
+        ws.close();
+      }
+    } else if (pending) {
+      const header = pending; pending = null;
+      drawFrame(header, ev.data).catch(() => {});
+    }
+  };
+  ws.onclose = () => {
+    setStatus(MODE + ": disconnected, retrying…");
+    setTimeout(connect, 2000);
+  };
+  return ws;
+}
+
+let ws = connect();
+
+function imagePos(e) {
+  const r = canvas.getBoundingClientRect();
+  if (!r.width || !imgW) return null;
+  return {
+    x: (e.clientX - r.left) * (imgW / r.width),
+    y: (e.clientY - r.top) * (imgH / r.height),
+  };
+}
+
+if (CONTROL) {
+  canvas.addEventListener("mousedown", (e) => {
+    canvas.focus();
+    const p = imagePos(e); if (!p) return;
+    ws.send(JSON.stringify({ t: "mouse", kind: "down", x: p.x, y: p.y, button: e.button, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey }));
+  });
+  window.addEventListener("mouseup", (e) => {
+    const p = imagePos(e); if (!p) return;
+    ws.send(JSON.stringify({ t: "mouse", kind: "up", x: p.x, y: p.y, button: e.button, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey }));
+  });
+  canvas.addEventListener("mousemove", (e) => {
+    if (!e.buttons) return;
+    const p = imagePos(e); if (!p) return;
+    ws.send(JSON.stringify({ t: "mouse", kind: "move", x: p.x, y: p.y, button: 0, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey }));
+  });
+  canvas.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const p = imagePos(e); if (!p) return;
+    ws.send(JSON.stringify({ t: "wheel", x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode === 1 ? "line" : "pixel" }));
+  }, { passive: false });
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return; // paste event carries the text
+    if (["Tab", " ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) e.preventDefault();
+    ws.send(JSON.stringify({ t: "key", key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey }));
+  });
+  window.addEventListener("paste", (e) => {
+    e.preventDefault();
+    const text = e.clipboardData?.getData("text") ?? "";
+    if (text) ws.send(JSON.stringify({ t: "paste", text }));
+  });
+  canvas.addEventListener("focus", () => {});
+}
+</script>

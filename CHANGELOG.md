@@ -1,5 +1,10 @@
 # Herdr changelog
 
+## [Unreleased]
+
+### New
+- **Remote view and control in a browser.** Serve this window over websocket (`remote.start`): `view` (8790) is watch-only, `control` (8791) also takes keyboard, mouse, wheel and paste and sends copies and links to the browser. Both off by default, loopback bind, `allowed_hosts` and Origin checked, no sign-in of its own — the gate is the proxy or tunnel in front. Settings › Remote toggles each mode; mods can read `remoteStatus()` and start/stop with `remoteStart()`/`remoteStop()`.
+
 ## [0.1.21] - 2026-12-08
 
 ### New

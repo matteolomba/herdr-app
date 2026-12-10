@@ -9,10 +9,13 @@
 //! mode start (see design D2 in the change that introduced this module).
 
 use crate::settings::RemoteMode;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::{Read, Write};
 use std::net::IpAddr;
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// One remote mode: watch-only (`View`) or watch-and-drive (`Control`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,14 +39,6 @@ impl Mode {
         match self {
             Mode::View => "view",
             Mode::Control => "control",
-        }
-    }
-
-    /// The settings section a mode reads its defaults from.
-    pub fn default_port(self) -> u16 {
-        match self {
-            Mode::View => 8790,
-            Mode::Control => 8791,
         }
     }
 }
@@ -207,6 +202,11 @@ impl Viewer {
 pub struct ModeState {
     viewers: HashMap<ViewerId, Viewer>,
     next_viewer: u64,
+    /// Per-viewer outbound queue (design D2): the foreground loop and the
+    /// clipboard/link hooks enqueue here; the connection thread drains it.
+    writers: HashMap<ViewerId, std::sync::mpsc::SyncSender<OutMessage>>,
+    /// Viewers that still need a full first frame (set at connect).
+    needs_full: HashSet<ViewerId>,
 }
 
 /// The shared state of one mode, created on first use.
@@ -228,12 +228,14 @@ impl ModeState {
             last_input_at: None,
         };
         self.viewers.insert(viewer.id, viewer.clone());
+        self.needs_full.insert(viewer.id);
         viewer
     }
 
     /// Drops a disconnected browser.
     pub fn remove(&mut self, id: ViewerId) {
         self.viewers.remove(&id);
+        self.writers.remove(&id);
     }
 
     /// Marks input received from a viewer (status displays only).
@@ -249,6 +251,572 @@ impl ModeState {
     }
 }
 
+/// One outbound message for a viewer's connection thread.
+pub enum OutMessage {
+    /// Frame header JSON, followed by one binary message with the PNGs.
+    Frame { header: String, pngs: Vec<Vec<u8>> },
+    /// JSON text message (clipboard, open).
+    Text(String),
+    /// Close the socket and end the connection.
+    Close,
+}
+
+/// Input received from a browser. Mode is kept on Key/Paste (paste-drop
+/// and mode gates); view-mode input never becomes a ClientEvent.
+#[derive(Clone, Debug)]
+pub enum ClientEvent {
+    Key {
+        mode: Mode,
+        key: String,
+        ctrl: bool,
+        meta: bool,
+        alt: bool,
+        shift: bool,
+    },
+    Mouse {
+        kind: MouseKind,
+        x: f32,
+        y: f32,
+        button: u8,
+        buttons: u8,
+        ctrl: bool,
+        meta: bool,
+        alt: bool,
+        shift: bool,
+    },
+    Wheel {
+        x: f32,
+        y: f32,
+        dx: f32,
+        dy: f32,
+        line_mode: bool,
+    },
+    Paste {
+        mode: Mode,
+        text: String,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseKind {
+    Down,
+    Up,
+    Move,
+}
+
+struct RunningMode {
+    config: ModeConfig,
+    stop: Arc<AtomicBool>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+static SERVERS: LazyLock<Mutex<HashMap<Mode, RunningMode>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+type InputChannels = (
+    async_channel::Sender<ClientEvent>,
+    Mutex<Option<async_channel::Receiver<ClientEvent>>>,
+);
+
+static INPUT: LazyLock<InputChannels> = LazyLock::new(|| {
+    let (tx, rx) = async_channel::unbounded();
+    (tx, Mutex::new(Some(rx)))
+});
+
+/// Sender for browser input events; the foreground loop owns the receiver.
+pub fn input_sender() -> async_channel::Sender<ClientEvent> {
+    INPUT.0.clone()
+}
+
+/// Takes the input receiver (once, from the foreground loop owner).
+pub fn take_input_receiver() -> Option<async_channel::Receiver<ClientEvent>> {
+    INPUT.1.lock().unwrap_or_else(|e| e.into_inner()).take()
+}
+
+fn running_config(mode: Mode) -> Option<ModeConfig> {
+    SERVERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(&mode)
+        .map(|r| r.config.clone())
+}
+
+/// Status JSON for one mode (command replies, mods API, Settings UI).
+pub fn status(mode: Mode) -> serde_json::Value {
+    match running_config(mode) {
+        Some(config) => {
+            let viewers: Vec<serde_json::Value> = state(mode)
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .viewers()
+                .iter()
+                .map(|v| v.summary())
+                .collect();
+            serde_json::json!({
+                "mode": mode.name(),
+                "running": true,
+                "bind": config.bind.to_string(),
+                "port": config.port,
+                "viewers": viewers,
+            })
+        }
+        None => serde_json::json!({ "mode": mode.name(), "running": false, "viewers": [] }),
+    }
+}
+
+/// Starts a mode's listener (replacing a running one with a different
+/// config), synchronously binding first so errors reach the caller.
+///
+/// # Errors
+/// Returns an error when the bind fails or the listener thread cannot spawn.
+pub fn start(mode: Mode, config: ModeConfig) -> Result<serde_json::Value, String> {
+    if running_config(mode).as_ref() == Some(&config) {
+        return Ok(status(mode));
+    }
+    stop(mode);
+    let listener = TcpListener::bind((config.bind, config.port)).map_err(|e| {
+        format!(
+            "remote {}: cannot bind {}:{}: {e}",
+            mode.name(),
+            config.bind,
+            config.port
+        )
+    })?;
+    listener.set_nonblocking(true).ok();
+    let stop_flag = Arc::new(AtomicBool::new(false));
+    let thread = std::thread::Builder::new()
+        .name(format!("herdr-remote-{}", mode.name()))
+        .spawn({
+            let cfg = config.clone();
+            let stop = stop_flag.clone();
+            move || serve_listener(listener, cfg, stop)
+        })
+        .map_err(|e| format!("remote {}: cannot spawn listener thread: {e}", mode.name()))?;
+    SERVERS.lock().unwrap_or_else(|e| e.into_inner()).insert(
+        mode,
+        RunningMode {
+            config,
+            stop: stop_flag,
+            thread: Some(thread),
+        },
+    );
+    Ok(status(mode))
+}
+
+/// Stops a mode's listener and closes its viewers. Idempotent.
+pub fn stop(mode: Mode) -> serde_json::Value {
+    let running = SERVERS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&mode);
+    if let Some(mut running) = running {
+        running.stop.store(true, Ordering::Relaxed);
+        close_all_viewers(mode);
+        if let Some(thread) = running.thread.take() {
+            let _ = thread.join();
+        }
+    }
+    status(mode)
+}
+
+/// Starts or restarts (config changed) or stops each mode to match the
+/// person's settings. Call from the UI thread (snapshot source); invalid
+/// configs are logged and skipped, never widened silently.
+pub fn sync_from_person(person: &crate::settings::Person) {
+    for (mode, settings) in [
+        (Mode::View, &person.remote_view),
+        (Mode::Control, &person.remote_control),
+    ] {
+        let desired = if settings.enabled {
+            match ModeConfig::from_settings(mode, settings) {
+                Ok(cfg) => Some(cfg),
+                Err(e) => {
+                    tracing::warn!("{e}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        match (running_config(mode), desired) {
+            (None, Some(cfg)) => {
+                if let Err(e) = start(mode, cfg) {
+                    tracing::warn!("{e}");
+                }
+            }
+            (Some(current), Some(cfg)) if current != cfg => {
+                if let Err(e) = start(mode, cfg) {
+                    tracing::warn!("{e}");
+                }
+            }
+            (Some(_), None) => {
+                stop(mode);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Enqueues one frame for one viewer; drops it when the queue is full
+/// (coalescing: the next capture supersedes it).
+pub fn send_frame(mode: Mode, viewer: ViewerId, header: String, pngs: Vec<Vec<u8>>) {
+    let shared = state(mode);
+    let tx = {
+        let st = shared.lock().unwrap_or_else(|e| e.into_inner());
+        st.writers.get(&viewer).cloned()
+    };
+    if let Some(tx) = tx {
+        let _ = tx.try_send(OutMessage::Frame { header, pngs });
+    }
+}
+
+/// Closes one viewer of a mode (the `remote.disconnect` command).
+pub fn close_viewer(mode: Mode, viewer: ViewerId) -> bool {
+    let shared = state(mode);
+    let tx = {
+        let st = shared.lock().unwrap_or_else(|e| e.into_inner());
+        st.writers.get(&viewer).cloned()
+    };
+    match tx {
+        Some(tx) => tx.try_send(OutMessage::Close).is_ok(),
+        None => false,
+    }
+}
+
+fn close_all_viewers(mode: Mode) {
+    let shared = state(mode);
+    let writers: Vec<_> = {
+        let st = shared.lock().unwrap_or_else(|e| e.into_inner());
+        st.writers.values().cloned().collect()
+    };
+    for tx in writers {
+        let _ = tx.try_send(OutMessage::Close);
+    }
+}
+
+/// Whether any browser is currently driving in control mode.
+pub fn control_connected() -> bool {
+    !state(Mode::Control)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .viewers()
+        .is_empty()
+}
+
+/// Sends text to every control viewer's browser (clipboard redirects).
+pub fn broadcast_clipboard(text: &str) {
+    let msg = serde_json::json!({ "t": "clipboard", "text": text }).to_string();
+    broadcast_text(Mode::Control, msg);
+}
+
+/// Sends a URL to every control viewer's browser (link redirects).
+pub fn broadcast_open(url: &str) {
+    let msg = serde_json::json!({ "t": "open", "url": url }).to_string();
+    broadcast_text(Mode::Control, msg);
+}
+
+fn broadcast_text(mode: Mode, msg: String) {
+    let shared = state(mode);
+    let writers: Vec<_> = {
+        let st = shared.lock().unwrap_or_else(|e| e.into_inner());
+        st.writers.values().cloned().collect()
+    };
+    for tx in writers {
+        let _ = tx.try_send(OutMessage::Text(msg.clone()));
+    }
+}
+
+fn serve_listener(listener: TcpListener, config: ModeConfig, stop: Arc<AtomicBool>) {
+    while !stop.load(Ordering::Relaxed) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let cfg = config.clone();
+                let stop = stop.clone();
+                let _ = std::thread::Builder::new()
+                    .name(format!("herdr-remote-conn-{}", cfg.mode.name()))
+                    .spawn(move || handle_conn(stream, cfg, stop));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+}
+
+const PAGE: &str = include_str!("remote_page.html");
+
+fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+fn respond(stream: &mut TcpStream, code: u16, reason: &str) {
+    let body = format!("{code} {reason}\n");
+    respond_bytes(
+        stream,
+        code,
+        reason,
+        b"text/plain; charset=utf-8",
+        body.as_bytes(),
+    );
+}
+
+fn respond_bytes(
+    stream: &mut TcpStream,
+    code: u16,
+    reason: &str,
+    content_type: &[u8],
+    body: &[u8],
+) {
+    let head = format!(
+        "HTTP/1.1 {code} {reason}\r\ncontent-type: {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        String::from_utf8_lossy(content_type),
+        body.len()
+    );
+    let _ = stream.write_all(head.as_bytes());
+    let _ = stream.write_all(body);
+    let _ = stream.flush();
+}
+
+fn handle_conn(mut stream: TcpStream, config: ModeConfig, stop: Arc<AtomicBool>) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+    let _ = stream.set_nodelay(true);
+    let mut buf = Vec::new();
+    let mut chunk = [0u8; 4096];
+    let header_end = loop {
+        if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+            break pos + 4;
+        }
+        if buf.len() > 64 * 1024 {
+            respond(&mut stream, 431, "headers too large");
+            return;
+        }
+        match stream.read(&mut chunk) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => buf.extend_from_slice(&chunk[..n]),
+        }
+    };
+    let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+    let mut lines = head.lines();
+    let request_line = lines.next().unwrap_or_default();
+    let mut parts = request_line.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_string();
+    let path = parts.next().unwrap_or_default().to_string();
+    let mut headers: HashMap<String, String> = HashMap::new();
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':') {
+            headers.insert(k.trim().to_lowercase(), v.trim().to_string());
+        }
+    }
+    let host = headers.get("host").map(String::as_str).unwrap_or("");
+    if !config.host_allowed(host) {
+        respond(&mut stream, 403, "forbidden host");
+        return;
+    }
+    if method == "GET" && path == "/" {
+        let page = PAGE.replace("__MODE__", config.mode.name());
+        respond_bytes(
+            &mut stream,
+            200,
+            "OK",
+            b"text/html; charset=utf-8",
+            page.as_bytes(),
+        );
+        return;
+    }
+    if path != format!("/ws-{}", config.mode.name()) {
+        respond(&mut stream, 404, "not found");
+        return;
+    }
+    if !config.origin_allowed(headers.get("origin").map(String::as_str)) {
+        respond(&mut stream, 403, "forbidden origin");
+        return;
+    }
+    let identity = config
+        .identity_header
+        .as_ref()
+        .and_then(|h| headers.get(&h.to_lowercase()).cloned());
+    let ws = match tungstenite::accept(stream) {
+        Ok(ws) => ws,
+        Err(_) => return,
+    };
+    serve_viewer(ws, config, stop, normalize_host(host), identity);
+}
+
+fn serve_viewer(
+    mut ws: tungstenite::WebSocket<TcpStream>,
+    config: ModeConfig,
+    stop: Arc<AtomicBool>,
+    host: String,
+    identity: Option<String>,
+) {
+    let _ = ws.get_ref().set_nonblocking(true);
+    let (out_tx, out_rx) = std::sync::mpsc::sync_channel::<OutMessage>(4);
+    let viewer = {
+        let shared = state(config.mode);
+        let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
+        let viewer = st.add(config.mode, host, identity.clone());
+        st.writers.insert(viewer.id, out_tx);
+        viewer
+    };
+    let hello = serde_json::json!({
+        "t": "hello",
+        "mode": config.mode.name(),
+        "identity": identity,
+    })
+    .to_string();
+    if ws.send(tungstenite::Message::Text(hello.into())).is_err() {
+        state(config.mode)
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(viewer.id);
+        return;
+    }
+    let mut last_ping = Instant::now();
+    'outer: loop {
+        if stop.load(Ordering::Relaxed) {
+            break;
+        }
+        loop {
+            match out_rx.try_recv() {
+                Ok(OutMessage::Frame { header, pngs }) => {
+                    if ws.send(tungstenite::Message::Text(header.into())).is_err() {
+                        break 'outer;
+                    }
+                    let mut blob = Vec::new();
+                    for png in &pngs {
+                        blob.extend_from_slice(png);
+                    }
+                    if ws.send(tungstenite::Message::Binary(blob.into())).is_err() {
+                        break 'outer;
+                    }
+                }
+                Ok(OutMessage::Text(text)) => {
+                    if ws.send(tungstenite::Message::Text(text.into())).is_err() {
+                        break 'outer;
+                    }
+                }
+                Ok(OutMessage::Close) => {
+                    let _ = ws.send(tungstenite::Message::Close(None));
+                    break 'outer;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => break 'outer,
+            }
+        }
+        match ws.read() {
+            Ok(msg) => match msg {
+                tungstenite::Message::Text(t) => {
+                    if config.mode == Mode::Control
+                        && let Some(event) = client_event(&t, config.mode)
+                    {
+                        state(config.mode)
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .note_input(viewer.id);
+                        let _ = input_sender().try_send(event);
+                    }
+                }
+                tungstenite::Message::Close(_) => break,
+                tungstenite::Message::Ping(data) => {
+                    let _ = ws.send(tungstenite::Message::Pong(data));
+                }
+                _ => {}
+            },
+            Err(tungstenite::Error::Io(e)) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                if last_ping.elapsed() >= Duration::from_secs(15) {
+                    let _ = ws.send(tungstenite::Message::Ping(Vec::new().into()));
+                    last_ping = Instant::now();
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(_) => break,
+        }
+    }
+    state(config.mode)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(viewer.id);
+}
+
+fn client_event(text: &str, mode: Mode) -> Option<ClientEvent> {
+    let v: serde_json::Value = serde_json::from_str(text).ok()?;
+    let flag = |k: &str| {
+        v.get(k)
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+    };
+    let num = |k: &str| v.get(k).and_then(serde_json::Value::as_f64).unwrap_or(0.0) as f32;
+    match v.get("t")?.as_str()? {
+        "key" => Some(ClientEvent::Key {
+            mode,
+            key: v.get("key")?.as_str()?.to_string(),
+            ctrl: flag("ctrl"),
+            meta: flag("meta"),
+            alt: flag("alt"),
+            shift: flag("shift"),
+        }),
+        "mouse" => {
+            let kind = match v.get("kind")?.as_str()? {
+                "down" => MouseKind::Down,
+                "up" => MouseKind::Up,
+                "move" => MouseKind::Move,
+                _ => return None,
+            };
+            Some(ClientEvent::Mouse {
+                kind,
+                x: num("x"),
+                y: num("y"),
+                button: v
+                    .get("button")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0) as u8,
+                buttons: v
+                    .get("buttons")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0) as u8,
+                ctrl: flag("ctrl"),
+                meta: flag("meta"),
+                alt: flag("alt"),
+                shift: flag("shift"),
+            })
+        }
+        "wheel" => Some(ClientEvent::Wheel {
+            x: num("x"),
+            y: num("y"),
+            dx: num("dx"),
+            dy: num("dy"),
+            line_mode: v.get("mode").and_then(serde_json::Value::as_str) == Some("line"),
+        }),
+        "paste" => Some(ClientEvent::Paste {
+            mode,
+            text: v.get("text")?.as_str()?.to_string(),
+        }),
+        _ => None,
+    }
+}
+
+/// Scale factor of the most recently captured frame, recorded by the
+/// capture loop (window/remote.rs) for input coordinate mapping.
+static FRAME_SCALE: LazyLock<Mutex<f32>> = LazyLock::new(|| Mutex::new(1.0));
+
+/// Records the scale factor of the most recent captured frame.
+pub fn set_frame_geometry(scale: f32) {
+    *FRAME_SCALE.lock().unwrap_or_else(|e| e.into_inner()) = if scale > 0.0 { scale } else { 1.0 };
+}
+
+/// Scale factor of the most recent captured frame (1.0 before the first).
+pub fn frame_scale() -> f32 {
+    *FRAME_SCALE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl ModeState {
+    /// Drains the viewers that still need a full first frame.
+    pub fn take_full(&mut self) -> Vec<ViewerId> {
+        self.needs_full.drain().collect()
+    }
+}
+
+/// Both modes' status for the mods API (`remoteStatus`) and the Settings UI.
+pub fn statuses() -> serde_json::Value {
+    serde_json::json!({ "view": status(Mode::View), "control": status(Mode::Control) })
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,5 +866,44 @@ mod tests {
         assert!(!cfg.origin_allowed(Some("https://evil.example")));
         assert!(!cfg.origin_allowed(None));
         assert!(!cfg.origin_allowed(Some("null")));
+    }
+    fn http_get(port: u16, path: &str, host: &str, origin: Option<&str>) -> String {
+        use std::io::{Read, Write};
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(Duration::from_secs(5))).ok();
+        let mut req = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n");
+        if let Some(o) = origin {
+            req += &format!("Origin: {o}\r\n");
+        }
+        req += "\r\n";
+        s.write_all(req.as_bytes()).unwrap();
+        let mut out = String::new();
+        let _ = s.read_to_string(&mut out);
+        out
+    }
+
+    #[test]
+    fn server_serves_page_and_enforces_host_and_origin() {
+        let mut settings = RemoteMode::new(18791);
+        settings.enabled = true;
+        settings.allowed_hosts = vec!["herdr.lomba.dev".into()];
+        let cfg = ModeConfig::from_settings(Mode::Control, &settings).unwrap();
+        let started = start(Mode::Control, cfg).unwrap();
+        assert_eq!(started["running"], true);
+        let page = http_get(18791, "/", "localhost:18791", None);
+        assert!(page.starts_with("HTTP/1.1 200"), "{page}");
+        assert!(page.contains("control"), "page names its mode");
+        let bad_host = http_get(18791, "/", "evil.example", None);
+        assert!(bad_host.starts_with("HTTP/1.1 403"), "{bad_host}");
+        let bad_origin = http_get(18791, "/ws-control", "localhost:18791", Some("https://evil.example"));
+        assert!(bad_origin.starts_with("HTTP/1.1 403"), "{bad_origin}");
+        let stopped = stop(Mode::Control);
+        assert_eq!(stopped["running"], false);
+        // The port is released: starting again on the same config works.
+        let mut settings2 = RemoteMode::new(18791);
+        settings2.allowed_hosts = vec!["herdr.lomba.dev".into()];
+        let cfg2 = ModeConfig::from_settings(Mode::Control, &settings2).unwrap();
+        assert_eq!(start(Mode::Control, cfg2).unwrap()["running"], true);
+        stop(Mode::Control);
     }
 }

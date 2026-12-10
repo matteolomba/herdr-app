@@ -37,6 +37,7 @@ fancy-regex = "0.19"
 regex = "1"
 notify = "7"
 sha2 = "0.10"
+tungstenite = "=0.29.0"
 
 [[test]]
 name = "shot_pixels"

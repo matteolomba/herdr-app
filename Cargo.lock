@@ -3598,6 +3598,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ttf-parser",
+ "tungstenite",
  "uds_windows",
  "unicode-bidi",
  "windows-sys 0.61.2",

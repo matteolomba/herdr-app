@@ -255,6 +255,28 @@ floats included, even when the window is covered or minimized. No screen
 capture or permissions. It needs a running window that has drawn a frame;
 `HERDR_APP_HOME` selects the window, as for `status`.
 
+## Remote browser (view/control)
+
+The window can be served to a browser over websocket (`remote.start` /
+`remote.stop` / `remote.open` / `remote.disconnect`, both modes off by
+default in the `remote_view` / `remote_control` settings):
+
+- `view` (default port 8790) is watch-only: input from the browser is
+  dropped and clipboard and links never leave this machine.
+- `control` (default port 8791) also drives: keys, mouse, wheel and
+  paste reach this window, and this window's copies and http(s) link
+  clicks go to the driving browsers instead of the local clipboard or
+  browser. Anyone who can open control can run anything as the person:
+  only start it behind a sign-in the person controls, and check who is
+  connected with `remoteStatus()` before assuming nobody is watching.
+
+Bind is loopback by default (`bind` setting, validated IP, invalid
+values fail closed). `allowed_hosts` lists extra Host names allowed
+besides localhost; the websocket Origin must be in the same list.
+`identity_header` only labels a viewer (display), it never grants
+access. Overrides passed to `remote.start` apply to that run only and
+are never written to settings.json.
+
 ## Problems and safety
 
 If Herdr misbehaves, `herdr-app feedback "<what happened>"` drafts a report.

@@ -1404,6 +1404,23 @@ fn module(inst: Instance, copy: u64) -> HostModule {
             Ok(HostValue::Null)
         })
         .function("telemetry", |_| Ok(to_host(&crate::telemetry::status())))
+        .function("remoteStatus", |_| Ok(to_host(&crate::remote_view::statuses())))
+        .function("remoteStart", |a| {
+            let args = a.get(0).map(from_host).unwrap_or(Value::Null);
+            if let Some(command) = crate::commands::find("remote.start") {
+                crate::commands::validate_args(command, &args).map_err(HostError::new)?;
+            }
+            request(Request::Run { name: "remote.start".into(), args });
+            Ok(HostValue::Null)
+        })
+        .function("remoteStop", |a| {
+            let args = a.get(0).map(from_host).unwrap_or(Value::Null);
+            if let Some(command) = crate::commands::find("remote.stop") {
+                crate::commands::validate_args(command, &args).map_err(HostError::new)?;
+            }
+            request(Request::Run { name: "remote.stop".into(), args });
+            Ok(HostValue::Null)
+        })
         .function("feedbackPreview", move |a| {
             let images = a.get(2).and_then(|v| match v { HostValue::Number(n) => Some(*n as usize), _ => None }).unwrap_or(0);
             let body = crate::feedback::draft(a.string(0)?, a.string(1)?, images, &feedback_from, &feedback_layout);

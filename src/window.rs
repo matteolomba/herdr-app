@@ -10,6 +10,7 @@ mod floats;
 mod movable;
 mod pane_drag;
 mod pane_size;
+mod remote;
 mod titlebar;
 
 use crate::layout::{Axis, Background as Paint, Content, Divider, Fit, HeaderContent, Kind, Line, Node, PaneFrame, Size as Span};
@@ -967,6 +968,8 @@ impl AppWindow {
             w.update_success = crate::update_notes::changed();
         }
         crate::telemetry::window_open();
+        w._tasks.extend(remote::spawn_loops(window, cx));
+        crate::remote_view::sync_from_person(&w.person);
         w
     }
 
@@ -1121,6 +1124,7 @@ impl AppWindow {
             self.report_layout(&problems.join("; "));
         }
         if settings::set(s) {
+            crate::remote_view::sync_from_person(&self.person);
             for term in self.terms.values() {
                 term.view.read(cx).refresh_theme();
             }
@@ -4271,6 +4275,87 @@ impl AppWindow {
             "window.close" | "window.minimize" | "window.maximize" => return self.window_command(name, window, cx),
             // Hiding apps is macOS's (bound natively there).
             "app.hide" | "app.hide_others" | "app.show_all" => return,
+            "remote.start" => {
+                let Some(mode) = Self::remote_mode(a) else {
+                    return self.fail("remote.start: mode must be view or control");
+                };
+                let mut settings = match mode {
+                    crate::remote_view::Mode::View => self.person.remote_view.clone(),
+                    crate::remote_view::Mode::Control => self.person.remote_control.clone(),
+                };
+                if let Some(port) = a.get("port") {
+                    match port.as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| *n > 0) {
+                        Some(port) => settings.port = port,
+                        None => return self.fail("remote.start: port must be 1..=65535"),
+                    }
+                }
+                if let Some(bind) = Self::owned(a, "bind") {
+                    settings.bind = bind;
+                }
+                if let Some(allowed) = a.get("allowed_hosts") {
+                    let Some(items) = allowed.as_array() else {
+                        return self.fail("remote.start: allowed_hosts must be an array of hostnames");
+                    };
+                    let mut hosts = Vec::new();
+                    for item in items {
+                        let Some(host) = item.as_str() else {
+                            return self.fail("remote.start: allowed_hosts must be an array of hostnames");
+                        };
+                        hosts.push(host.to_string());
+                    }
+                    settings.allowed_hosts = hosts;
+                }
+                if let Some(header) = Self::owned(a, "identity_header") {
+                    settings.identity_header = Some(header);
+                }
+                match crate::remote_view::ModeConfig::from_settings(mode, &settings) {
+                    Ok(cfg) => match crate::remote_view::start(mode, cfg) {
+                        Ok(reply) => self.answer(Ok(reply)),
+                        Err(e) => self.fail(e),
+                    },
+                    Err(e) => self.fail(e),
+                }
+                return;
+            }
+            "remote.stop" => {
+                let Some(mode) = Self::remote_mode(a) else {
+                    return self.fail("remote.stop: mode must be view or control");
+                };
+                self.answer(Ok(crate::remote_view::stop(mode)));
+                return;
+            }
+            "remote.open" => {
+                let Some(mode) = Self::remote_mode(a) else {
+                    return self.fail("remote.open: mode must be view or control");
+                };
+                let port = crate::remote_view::status(mode)["port"]
+                    .as_u64()
+                    .map(|n| n as u16)
+                    .unwrap_or(match mode {
+                        crate::remote_view::Mode::View => self.person.remote_view.port,
+                        crate::remote_view::Mode::Control => self.person.remote_control.port,
+                    });
+                let url = format!("http://localhost:{port}/");
+                crate::links::open(&crate::links::Target::Url(url.clone()));
+                self.answer(Ok(json!({ "ok": true, "mode": mode.name(), "url": url })));
+                return;
+            }
+            "remote.disconnect" => {
+                let Some(mode) = Self::remote_mode(a) else {
+                    return self.fail("remote.disconnect: mode must be view or control");
+                };
+                let Some(viewer) = Self::owned(a, "viewer").and_then(|v| v.parse::<u64>().ok()) else {
+                    return self.fail("remote.disconnect: viewer (numeric id) is required");
+                };
+                let disconnected = crate::remote_view::close_viewer(mode, crate::remote_view::ViewerId(viewer));
+                self.answer(Ok(json!({
+                    "ok": true,
+                    "mode": mode.name(),
+                    "viewer": viewer,
+                    "disconnected": disconnected,
+                })));
+                return;
+            }
             other => {
                 tracing::warn!("command {other:?} is listed but not handled");
                 return;
@@ -4676,6 +4761,13 @@ impl AppWindow {
                     let _ = reply.send(value);
                 }
             }
+        }
+    }
+
+    fn remote_mode(a: &Value) -> Option<crate::remote_view::Mode> {
+        match Self::arg(a, "mode") {
+            None => Some(crate::remote_view::Mode::View),
+            Some(s) => crate::remote_view::Mode::parse(s),
         }
     }
 
