@@ -83,7 +83,7 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
         }));
     }
 
-    tasks.push(cx.spawn_in(window, async move |this, cx| {
+    tasks.push(cx.spawn_in(window, async move |_this, cx| {
         let mut last: HashMap<Mode, FrameState> = HashMap::new();
         loop {
             cx.background_executor()
@@ -105,16 +105,11 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
             }
             (**cx).update(crate::terminal::flush_output_clock);
             let handle = cx.window_handle();
-            let captured = this.update_in(cx, |_this, window, cx| {
-                let scale = window.scale_factor();
-                crate::control::capture_rgba(handle, cx)
-                    .ok()
-                    .map(|image| (image, scale))
-            });
-            let (image, scale) = match captured {
-                Ok(Some(pair)) => pair,
-                Ok(None) => continue,
-                Err(_) => break,
+            let scale = handle
+                .update(cx, |_, window, _cx| window.scale_factor())
+                .unwrap_or(1.0);
+            let Some(image) = crate::control::capture_rgba(handle, cx).ok() else {
+                continue;
             };
             crate::remote_view::set_frame_geometry(scale);
             let (w, h) = (image.width(), image.height());
