@@ -808,7 +808,16 @@ export default class extends View {
     let window = cx.add_window(|window, cx| Mounted(runtime.try_load(&fixture.0, window, cx).unwrap()));
     cx.run_until_parked();
 
-    let (mut peer, _) = listener.accept().unwrap();
+    let (mut peer, _) = loop {
+        match listener.accept() {
+            Ok(pair) => break pair,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => panic!("accept: {e}"),
+        }
+    };
     peer.set_nonblocking(false).unwrap();
     peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
     peer.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
@@ -867,7 +876,16 @@ export default class extends View {
     let root = window.update(cx, |_, window, cx| runtime.try_load(&fixture.0, window, cx).unwrap()).unwrap();
     cx.run_until_parked();
 
-    let (mut peer, _) = listener.accept().unwrap();
+    let (mut peer, _) = loop {
+        match listener.accept() {
+            Ok(pair) => break pair,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => panic!("accept: {e}"),
+        }
+    };
     peer.set_nonblocking(false).unwrap();
     peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let peer = std::thread::spawn(move || peer.read(&mut [0]));

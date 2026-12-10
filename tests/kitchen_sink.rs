@@ -293,6 +293,7 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         ("feedbackPasteImage", Value::Null),
         ("feedbackAttachImages", json!([])),
         ("feedbackClearImages", Value::Null),
+        ("remoteStatus", json!({ "view": { "running": false, "viewers": [] }, "control": { "running": false, "viewers": [] } })),
     ];
 
     let mut module = HostModule::new("herdr").declarations(declarations);
@@ -348,6 +349,8 @@ fn build_herdr_stub(state: Rc<RefCell<StubState>>) -> HostModule {
         "openOverlay",
         "closeOverlay",
         "notify",
+        "remoteStart",
+        "remoteStop",
     ] {
         let state = state.clone();
         let key = name.to_owned();
