@@ -208,7 +208,7 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
         shared.borrow_mut().shared.insert(a.string(0)?.into(), from_host(a.value(1)?));
         Ok(HostValue::Null)
     });
-    for name in ["run", "playSound", "setAgentOrder", "setWindowTitle", "setBadge", "openOverlay", "closeOverlay", "notify", "presentUpdateNotes"] {
+    for name in ["run", "playSound", "setAgentOrder", "setWindowTitle", "setBadge", "openOverlay", "closeOverlay", "notify", "presentUpdateNotes", "remoteStart", "remoteStop"] {
         let calls = calls.clone();
         module = module.function(name, move |a| {
             if name == "run" {
@@ -231,6 +231,12 @@ fn module(values: BTreeMap<String, Value>, calls: Rc<RefCell<Calls>>) -> HostMod
     for name in ["feedbackPasteImage", "feedbackClearImages", "feedbackAttachImages"] {
         module = module.function(name, |_| Ok(HostValue::Null));
     }
+    module = module.function("remoteStatus", |_| {
+        Ok(to_host(&json!({
+            "view": { "mode": "view", "running": false, "viewers": [] },
+            "control": { "mode": "control", "running": false, "viewers": [] },
+        })))
+    });
     module = module.async_function("feedbackPickImages", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("knownAgents", |_| Ok(async { Ok(HostValue::Array(vec![])) }));
     module = module.async_function("pickFolder", |_| Ok(async { Ok(HostValue::Null) }));
