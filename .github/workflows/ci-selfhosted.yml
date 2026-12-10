@@ -1,0 +1,124 @@
+# Fork-only CI on the owner's WSL self-hosted runner (label wsl-herdr).
+# Mirrors upstream ci.yml's Linux job gates: locked deps (cargo-deny),
+# full test suite for herdr-app + herdr-shell, vendored gpui-base tests,
+# Bun script tests and the documentation check. All requirements are
+# installed by the workflow itself (apt via scripts/ci-apt, Rust 1.95.0,
+# Zig 0.16.0, Bun 1.4.4).
+name: ci-selfhosted
+
+on:
+  push:
+    branches: [feat/remote-view]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-selfhosted-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: 1.95.0
+  ZIG_VERSION: 0.16.0
+  CARGO_PROFILE_DEV_DEBUG: "1"
+  CARGO_PROFILE_TEST_DEBUG: "1"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  dependencies:
+    runs-on: [self-hosted, Linux, wsl-herdr]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check
+          arguments: --locked
+          rust-version: ${{ env.RUST_TOOLCHAIN }}
+      - name: Prepare locked GPUI test workspace
+        run: bash scripts/test-base --prepare
+      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1
+        with:
+          command: check
+          arguments: --locked --config deny.toml
+          manifest-path: target/gpui-base-test-ws/Cargo.toml
+          rust-version: ${{ env.RUST_TOOLCHAIN }}
+
+  platform-tests:
+    runs-on: [self-hosted, Linux, wsl-herdr]
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Restore build cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &cache-paths |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-wsl-v1-linux-x86_64-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'vendor/**', 'crates/**', 'scripts/gpui-base.Cargo.lock', '.github/workflows/ci-selfhosted.yml') }}
+          restore-keys: ci-wsl-v1-linux-x86_64-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-
+      - name: Linux build dependencies
+        timeout-minutes: 10
+        run: |
+          scripts/ci-apt \
+            pkg-config clang libclang-dev \
+            libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libvulkan-dev mesa-vulkan-drivers libfontconfig-dev libfreetype-dev
+      - name: Keep unchanged sources fresh
+        run: scripts/ci-sources restore
+      - name: Build tests
+        run: |
+          cargo test --locked -p herdr-app -p herdr-shell \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.herdr-shell.opt-level=0' \
+            --no-run
+          bash scripts/test-base --no-opt --no-run
+      - name: Note the sources the cache was built from
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        run: scripts/ci-sources record
+      - name: Save build cache
+        if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *cache-paths
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Tests
+        run: |
+          cargo test --locked -p herdr-app -p herdr-shell \
+            --config 'profile.dev.package."*".opt-level=0' \
+            --config 'profile.dev.package.herdr-shell.opt-level=0' \
+            -- --test-threads 4
+      - name: Test vendored gpui-base
+        run: bash scripts/test-base --no-opt -- --test-threads 4
+      - name: Check release packaging
+        run: python3 -m unittest discover -s scripts -p test_distribution.py
+      - name: Install Bun
+        run: |
+          curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.4"
+          echo "$HOME/.bun/bin" >> "$GITHUB_PATH"
+      - name: Test Bun scripts
+        run: |
+          bun install --frozen-lockfile
+          bun run test:scripts
+      - name: Check documentation
+        run: |
+          bun test scripts/docs.test.ts
+          bun scripts/docs.ts check
