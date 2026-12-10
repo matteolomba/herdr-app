@@ -632,11 +632,44 @@ fn handle_conn(mut stream: TcpStream, config: ModeConfig, stop: Arc<AtomicBool>)
         .identity_header
         .as_ref()
         .and_then(|h| headers.get(&h.to_lowercase()).cloned());
-    let ws = match tungstenite::accept(stream) {
+    let ws = match server_handshake(stream, &headers) {
         Ok(ws) => ws,
         Err(_) => return,
     };
     serve_viewer(ws, config, stop, normalize_host(host), identity);
+}
+
+/// Completes the websocket handshake from the already-read HTTP headers
+/// (the request bytes are consumed; tungstenite would find nothing left).
+/// Returns the socket ready as a server-role websocket.
+fn server_handshake(
+    mut stream: TcpStream,
+    headers: &HashMap<String, String>,
+) -> Result<tungstenite::WebSocket<TcpStream>, std::io::Error> {
+    use sha1::Digest;
+    let key = headers.get("sec-websocket-key").ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "missing Sec-WebSocket-Key",
+        )
+    })?;
+    let mut hasher = sha1::Sha1::new();
+    hasher.update(key.as_bytes());
+    hasher.update(b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+    let accept = {
+        use base64::Engine;
+        base64::engine::general_purpose::STANDARD.encode(hasher.finalize())
+    };
+    let response = format!(
+        "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
+    );
+    stream.write_all(response.as_bytes())?;
+    stream.flush()?;
+    Ok(tungstenite::WebSocket::from_raw_socket(
+        stream,
+        tungstenite::protocol::Role::Server,
+        None,
+    ))
 }
 
 fn serve_viewer(
@@ -895,8 +928,28 @@ mod tests {
         assert!(page.contains("control"), "page names its mode");
         let bad_host = http_get(18791, "/", "evil.example", None);
         assert!(bad_host.starts_with("HTTP/1.1 403"), "{bad_host}");
-        let bad_origin = http_get(18791, "/ws-control", "localhost:18791", Some("https://evil.example"));
+        let bad_origin = http_get(
+            18791,
+            "/ws-control",
+            "localhost:18791",
+            Some("https://evil.example"),
+        );
         assert!(bad_origin.starts_with("HTTP/1.1 403"), "{bad_origin}");
+        {
+            // A well-formed upgrade with an allowed Origin gets 101.
+            use std::io::{BufRead, BufReader, Write};
+            let mut s = std::net::TcpStream::connect(("127.0.0.1", 18791)).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(5))).ok();
+            s.write_all(
+                b"GET /ws-control HTTP/1.1\r\nHost: localhost:18791\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nOrigin: http://localhost:18791\r\n\r\n",
+            )
+            .unwrap();
+            let mut status = String::new();
+            BufReader::new(s.try_clone().unwrap())
+                .read_line(&mut status)
+                .unwrap();
+            assert!(status.starts_with("HTTP/1.1 101"), "{status}");
+        }
         let stopped = stop(Mode::Control);
         assert_eq!(stopped["running"], false);
         // The port is released: starting again on the same config works.

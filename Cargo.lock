@@ -3590,6 +3590,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sha1 0.10.7",
  "sha2 0.10.9",
  "skrifa 0.44.0",
  "smallvec",
