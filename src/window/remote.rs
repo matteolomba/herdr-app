@@ -257,6 +257,7 @@ fn browser_keystroke(
         modifiers: modifiers(ctrl, meta, alt, shift),
         key: name,
         key_char,
+        ..Default::default()
     })
 }
 

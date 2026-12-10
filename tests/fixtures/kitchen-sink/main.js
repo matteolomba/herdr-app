@@ -127,6 +127,9 @@ import {
   updates,
   presentUpdateNotes,
   telemetry,
+  remoteStatus,
+  remoteStart,
+  remoteStop,
   feedbackPreview,
   feedbackPasteImage,
   feedbackPickImages,
@@ -344,14 +347,14 @@ export default class KitchenSink extends View {
     // DockArea & panel registration
     DockArea.register_panel("ks-panel", DockPanelView);
     this.dock = DockArea.new("ks-dock", { version: 1 });
-    this.dock.add_panel(/** @type {any} */ (cx).new(DockPanelView, { name: "center" }), {
+    this.dock.add_panel(/** @type {any} */(cx).new(DockPanelView, { name: "center" }), {
       name: "ks-panel",
       placement: "center",
       closable: true,
       zoomable: true,
       visible: true,
     });
-    this.dock.add_panel(/** @type {any} */ (cx).new(DockPanelView, { name: "side" }), {
+    this.dock.add_panel(/** @type {any} */(cx).new(DockPanelView, { name: "side" }), {
       name: "ks-panel",
       placement: "left",
       size: 160,
@@ -421,7 +424,7 @@ export default class KitchenSink extends View {
     void procPlatform;
     void procArch;
     void process.platform;
-    nextTick(() => {});
+    nextTick(() => { });
     void osMod.platform();
     void osPlatform();
     void osArch();
@@ -455,6 +458,9 @@ export default class KitchenSink extends View {
     void updates();
     presentUpdateNotes(["0.1.18"]);
     void telemetry();
+    void remoteStatus();
+    remoteStart({ mode: "view" });
+    remoteStop({ mode: "view" });
     const preview = feedbackPreview("test", "test@example.com", 0);
     void feedbackPasteImage();
     void feedbackAttachImages(["pixel.png"]);
@@ -474,7 +480,7 @@ export default class KitchenSink extends View {
       tcx.notify();
     });
     void onceTimer.is_done();
-    const repeatingTimer = cx.timer.every(5000, () => {});
+    const repeatingTimer = cx.timer.every(5000, () => { });
     repeatingTimer.cancel();
 
     this.watch = watchFolder("/fixture/project");
@@ -904,7 +910,7 @@ export default class KitchenSink extends View {
           .child(
             Avatar.new()
               .size(24)
-              .image(/** @type {any} */ (AvatarImage).new("pixel.png"))
+              .image(/** @type {any} */(AvatarImage).new("pixel.png"))
               .fallback(AvatarFallback.new().child("KS")),
           )
           .child(
@@ -941,14 +947,14 @@ export default class KitchenSink extends View {
               AccordionItem.new()
                 .open(this.accordionOpen)
                 .header(
-                  /** @type {any} */ (AccordionHeader).new(
-                    AccordionTrigger.new("ks-acc-t")
-                      .on_change((/** @type {boolean} */ open, cx) => {
-                        this.accordionOpen = open;
-                        cx.notify();
-                      })
-                      .child("Header"),
-                  ),
+                  /** @type {any} */(AccordionHeader).new(
+                  AccordionTrigger.new("ks-acc-t")
+                    .on_change((/** @type {boolean} */ open, cx) => {
+                      this.accordionOpen = open;
+                      cx.notify();
+                    })
+                    .child("Header"),
+                ),
                 )
                 .panel(AccordionPanel.new().keep_mounted(true).child("Panel")),
             ),
