@@ -9,7 +9,7 @@
     font: 13px system-ui, sans-serif; padding: 4px 10px;
     border-radius: 0 0 8px 0; pointer-events: none;
   }
-  #wrap { height: 100%; overflow: auto; display: grid; place-items: start center; }
+  #wrap { height: 100%; overflow: hidden; display: grid; place-items: center; }
   canvas { image-rendering: pixelated; }
 </style>
 <div id="status">connecting…</div>
@@ -45,11 +45,19 @@ function splitPngs(blob) {
   return out;
 }
 
+function fit() {
+  if (!imgW || !imgH) return;
+  const s = Math.min(window.innerWidth / imgW, window.innerHeight / imgH);
+  canvas.style.width = Math.floor(imgW * s) + "px";
+  canvas.style.height = Math.floor(imgH * s) + "px";
+}
+window.addEventListener("resize", fit);
+
 async function drawFrame(header, blob) {
   if (header.w !== canvas.width || header.h !== canvas.height) {
     canvas.width = header.w; canvas.height = header.h;
   }
-  imgW = header.w; imgH = header.h;
+  imgW = header.w; imgH = header.h; fit();
   const pngs = splitPngs(blob);
   for (let i = 0; i < header.rects.length && i < pngs.length; i++) {
     const [x, y] = header.rects[i];
@@ -59,9 +67,10 @@ async function drawFrame(header, blob) {
   }
 }
 
+let ws = null;
 function connect() {
   const proto = location.protocol === "https:" ? "wss://" : "ws://";
-  const ws = new WebSocket(proto + location.host + "/ws-" + MODE);
+  ws = new WebSocket(proto + location.host + "/ws-" + MODE);
   ws.binaryType = "arraybuffer";
   setStatus(MODE + ": connecting…");
   ws.onopen = () => {
@@ -91,10 +100,9 @@ function connect() {
     setStatus(MODE + ": disconnected, retrying…");
     setTimeout(connect, 2000);
   };
-  return ws;
 }
 
-let ws = connect();
+connect();
 
 function imagePos(e) {
   const r = canvas.getBoundingClientRect();
@@ -105,35 +113,39 @@ function imagePos(e) {
   };
 }
 
+function sendObj(obj) {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+}
+
 if (CONTROL) {
   canvas.addEventListener("mousedown", (e) => {
     canvas.focus();
     const p = imagePos(e); if (!p) return;
-    ws.send(JSON.stringify({ t: "mouse", kind: "down", x: p.x, y: p.y, button: e.button, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey }));
+    sendObj({ t: "mouse", kind: "down", x: p.x, y: p.y, button: e.button, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
   });
   window.addEventListener("mouseup", (e) => {
     const p = imagePos(e); if (!p) return;
-    ws.send(JSON.stringify({ t: "mouse", kind: "up", x: p.x, y: p.y, button: e.button, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey }));
+    sendObj({ t: "mouse", kind: "up", x: p.x, y: p.y, button: e.button, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
   });
   canvas.addEventListener("mousemove", (e) => {
     if (!e.buttons) return;
     const p = imagePos(e); if (!p) return;
-    ws.send(JSON.stringify({ t: "mouse", kind: "move", x: p.x, y: p.y, button: 0, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey }));
+    sendObj({ t: "mouse", kind: "move", x: p.x, y: p.y, button: 0, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
   });
   canvas.addEventListener("wheel", (e) => {
     e.preventDefault();
     const p = imagePos(e); if (!p) return;
-    ws.send(JSON.stringify({ t: "wheel", x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode === 1 ? "line" : "pixel" }));
+    sendObj({ t: "wheel", x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode === 1 ? "line" : "pixel" });
   }, { passive: false });
   window.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return; // paste event carries the text
     if (["Tab", " ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) e.preventDefault();
-    ws.send(JSON.stringify({ t: "key", key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey }));
+    sendObj({ t: "key", key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
   });
   window.addEventListener("paste", (e) => {
     e.preventDefault();
     const text = e.clipboardData?.getData("text") ?? "";
-    if (text) ws.send(JSON.stringify({ t: "paste", text }));
+    if (text) sendObj({ t: "paste", text });
   });
   canvas.addEventListener("focus", () => {});
 }

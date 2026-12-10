@@ -672,6 +672,42 @@ fn server_handshake(
     ))
 }
 
+/// Sends one message on a non-blocking socket. When the kernel send
+/// buffer is full tungstenite keeps the frame queued and reports
+/// WouldBlock; drive flush() until it drains (bounded) instead of
+/// tearing the viewer down on the first busy moment.
+fn send_flushed(
+    ws: &mut tungstenite::WebSocket<std::net::TcpStream>,
+    msg: tungstenite::Message,
+) -> Result<(), tungstenite::Error> {
+    match ws.send(msg) {
+        Ok(()) => Ok(()),
+        Err(tungstenite::Error::Io(e))
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+            ) =>
+        {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                match ws.flush() {
+                    Ok(()) => return Ok(()),
+                    Err(tungstenite::Error::Io(e))
+                        if matches!(
+                            e.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                        ) && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
 fn serve_viewer(
     mut ws: tungstenite::WebSocket<TcpStream>,
     config: ModeConfig,
@@ -694,7 +730,7 @@ fn serve_viewer(
         "identity": identity,
     })
     .to_string();
-    if ws.send(tungstenite::Message::Text(hello.into())).is_err() {
+    if send_flushed(&mut ws, tungstenite::Message::Text(hello.into())).is_err() {
         state(config.mode)
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -702,6 +738,7 @@ fn serve_viewer(
         return;
     }
     let mut last_ping = Instant::now();
+    let mut disconnect: Option<String> = None;
     'outer: loop {
         if stop.load(Ordering::Relaxed) {
             break;
@@ -709,28 +746,37 @@ fn serve_viewer(
         loop {
             match out_rx.try_recv() {
                 Ok(OutMessage::Frame { header, pngs }) => {
-                    if ws.send(tungstenite::Message::Text(header.into())).is_err() {
+                    if let Err(e) = send_flushed(&mut ws, tungstenite::Message::Text(header.into()))
+                    {
+                        disconnect = Some(format!("send frame header: {e}"));
                         break 'outer;
                     }
                     let mut blob = Vec::new();
                     for png in &pngs {
                         blob.extend_from_slice(png);
                     }
-                    if ws.send(tungstenite::Message::Binary(blob.into())).is_err() {
+                    if let Err(e) = send_flushed(&mut ws, tungstenite::Message::Binary(blob.into()))
+                    {
+                        disconnect = Some(format!("send frame binary: {e}"));
                         break 'outer;
                     }
                 }
                 Ok(OutMessage::Text(text)) => {
-                    if ws.send(tungstenite::Message::Text(text.into())).is_err() {
+                    if let Err(e) = send_flushed(&mut ws, tungstenite::Message::Text(text.into())) {
+                        disconnect = Some(format!("send text: {e}"));
                         break 'outer;
                     }
                 }
                 Ok(OutMessage::Close) => {
                     let _ = ws.send(tungstenite::Message::Close(None));
+                    disconnect = Some("close requested by server state".to_string());
                     break 'outer;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => break 'outer,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    disconnect = Some("writer channel disconnected".to_string());
+                    break 'outer;
+                }
             }
         }
         match ws.read() {
@@ -759,8 +805,14 @@ fn serve_viewer(
                 }
                 std::thread::sleep(Duration::from_millis(2));
             }
-            Err(_) => break,
+            Err(e) => {
+                disconnect = Some(format!("read error: {e}"));
+                break;
+            }
         }
+    }
+    if let Some(reason) = &disconnect {
+        tracing::warn!(mode = config.mode.name(), "{reason}");
     }
     state(config.mode)
         .lock()
