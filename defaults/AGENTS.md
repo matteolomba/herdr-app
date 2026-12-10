@@ -953,6 +953,16 @@ What's about the user, never a look:
   goes there when clicked. `done` / `blocked` replace the bundled MP3s
   (path absolute or relative to `~/.config/herdr-app`). Changes apply live,
   including the Play buttons in Settings > Alerts.
+- `remote_view` / `remote_control`:
+  `{ "enabled": false, "port": 8790, "bind": "127.0.0.1", "allowed_hosts": [], "identity_header": null }`.
+  Serve this window to a browser over websocket: view (watch only,
+  default port 8790) and control (watch and drive, 8791), both off by
+  default. `bind` is an IP literal validated at start (loopback by
+  default); `allowed_hosts` lists extra Host names allowed besides
+  localhost; `identity_header` names a proxy header shown as the
+  viewer's identity (display only, never access). The gate is whatever
+  signs in in front (reverse proxy / tunnel); control lets a signed-in
+  browser drive this machine.
 - `core`: the herdr-core binary to use, when it isn't where Herdr looks
   (PATH, the login shell's PATH, `~/.local/bin`, Homebrew, mise, Nix,
   cargo). Read at start.

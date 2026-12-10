@@ -160,21 +160,36 @@ fn parse_args(rest: &[String]) -> Result<Value, String> {
     }
 }
 
+/// The window's current frame as RGBA pixels, settled first (see
+/// `WindowHandle::render_current_to_image`). Used by `save_shot` and by
+/// the browser remote view's capture loop.
+pub fn capture_rgba<C: gpui::AppContext>(
+    window: gpui::AnyWindowHandle,
+    cx: &mut C,
+) -> anyhow::Result<image::RgbaImage> {
+    Ok(window.render_current_to_image(cx)?)
+}
+
+/// Encode one captured frame as PNG bytes (sRGB, perceptual), as
+/// `save_shot` has always written it.
+pub fn encode_png(image: &image::RgbaImage) -> anyhow::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let mut encoder = png::Encoder::new(&mut bytes, image.width(), image.height());
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
+    encoder.write_header()?.write_image_data(image.as_raw())?;
+    Ok(bytes)
+}
+
 /// Encode before opening the destination: GPU errors must not truncate a good shot.
 pub fn save_shot<C: gpui::AppContext>(
     window: gpui::AnyWindowHandle,
     cx: &mut C,
     path: &std::path::Path,
 ) -> anyhow::Result<()> {
-    let image = window.render_current_to_image(cx)?;
-    let mut bytes = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut bytes, image.width(), image.height());
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        encoder.set_source_srgb(png::SrgbRenderingIntent::Perceptual);
-        encoder.write_header()?.write_image_data(image.as_raw())?;
-    }
+    let image = capture_rgba(window, cx)?;
+    let bytes = encode_png(&image)?;
     // A sibling temporary file keeps publication on the same filesystem.
     let temporary = path.with_file_name(format!(".herdr-shot-{}.png", std::process::id()));
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temporary)?;
@@ -225,5 +240,17 @@ mod tests {
         assert!(raise_running_at(&path));
         assert_eq!(asked.join().unwrap(), json!({ "raise": true }));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn encoded_png_round_trips_the_pixels() {
+        let image = image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 20, 30, 255]));
+        let bytes = encode_png(&image).unwrap();
+        let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+        let mut reader = decoder.read_info().unwrap();
+        let mut buf = vec![0u8; reader.output_buffer_size()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        assert_eq!((info.width, info.height), (3, 2));
+        assert_eq!(&buf[..info.buffer_size()], image.as_raw().as_slice());
     }
 }

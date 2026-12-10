@@ -428,6 +428,11 @@ pub struct Person {
     pub colors: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "serde_json::Value::is_null")]
     pub layouts: serde_json::Value,
+    /// Browser remote view (remote_view.rs): serve this window over
+    /// websocket, watch-only. Off unless enabled.
+    pub remote_view: RemoteMode,
+    /// Browser remote control: view plus input. Off unless enabled.
+    pub remote_control: RemoteMode,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -509,7 +514,45 @@ impl Default for Person {
             theme: None,
             colors: BTreeMap::new(),
             layouts: serde_json::Value::Null,
+            remote_view: RemoteMode::new(8790),
+            remote_control: RemoteMode::new(8791),
         }
+    }
+}
+
+/// One browser remote mode (remote_view.rs): the app serves its window
+/// over websocket on `bind:port`. Off by default; the access gate is
+/// whatever sits in front (proxy/tunnel sign-in), never this struct.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteMode {
+    pub enabled: bool,
+    pub port: u16,
+    /// Listen address as an IP literal; validated at mode start.
+    pub bind: String,
+    /// Extra Host values allowed besides localhost (bare hostnames).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub allowed_hosts: Vec<String>,
+    /// Header whose value is shown as the viewer's identity (display only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub identity_header: Option<String>,
+}
+
+impl RemoteMode {
+    pub fn new(port: u16) -> Self {
+        RemoteMode {
+            enabled: false,
+            port,
+            bind: "127.0.0.1".into(),
+            allowed_hosts: Vec::new(),
+            identity_header: None,
+        }
+    }
+}
+
+impl Default for RemoteMode {
+    fn default() -> Self {
+        RemoteMode::new(8790)
     }
 }
 
@@ -558,6 +601,10 @@ pub struct Settings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wsl: Option<String>,
     pub sounds: Sounds,
+    /// Browser remote view mode (see Person.remote_view).
+    pub remote_view: RemoteMode,
+    /// Browser remote control mode (see Person.remote_control).
+    pub remote_control: RemoteMode,
 }
 
 /// Attention sounds: when an agent needs you, and when one finished while you
@@ -608,6 +655,8 @@ impl Default for Settings {
             option_as_alt: OptionAsAlt::Auto,
             wsl: crate::wsl::active().map(str::to_owned),
             sounds: Sounds::default(),
+            remote_view: RemoteMode::new(8790),
+            remote_control: RemoteMode::new(8791),
         }
     }
 }
@@ -649,6 +698,8 @@ impl Settings {
             terminal_padding: look.terminal_padding.unwrap_or(d.terminal_padding),
             terminal_opacity: look.terminal_opacity.unwrap_or(1.0).clamp(0.0, 1.0),
             sounds: person.sounds.clone(),
+            remote_view: person.remote_view.clone(),
+            remote_control: person.remote_control.clone(),
             clipboard_write: person.clipboard_write,
             copy_on_select: person.copy_on_select,
             minimum_contrast: person.minimum_contrast,
@@ -1371,5 +1422,22 @@ mod tests {
         let choices = super::parse_connection_choices(settings).unwrap();
         assert_eq!(choices.wsl.as_deref(), Some("Ubuntu"));
         assert_eq!(choices.core.as_deref(), Some("/opt/herdr/hc"));
+    }
+
+    #[test]
+    fn remote_modes_default_off_and_compose() {
+        let default: Person = serde_json::from_str("{}").unwrap();
+        assert!(!default.remote_view.enabled && !default.remote_control.enabled);
+        assert_eq!(default.remote_view.port, 8790);
+        assert_eq!(default.remote_control.port, 8791);
+        assert_eq!(default.remote_control.bind, "127.0.0.1");
+        assert_eq!(Settings::default().remote_control.port, 8791);
+        let on: Person = serde_json::from_str(r#"{"remote_control":{"enabled":true,"port":9999,"bind":"0.0.0.0","allowed_hosts":["herdr.lomba.dev"],"identity_header":"X-Forwarded-User"}}"#).unwrap();
+        let settings = Settings::compose(&on, &crate::layout::Look::default(), true);
+        assert!(settings.remote_control.enabled);
+        assert_eq!(settings.remote_control.port, 9999);
+        assert_eq!(settings.remote_control.bind, "0.0.0.0");
+        assert_eq!(settings.remote_control.allowed_hosts, ["herdr.lomba.dev"]);
+        assert_eq!(serde_json::to_value(on).unwrap()["remote_control"]["port"], 9999);
     }
 }
