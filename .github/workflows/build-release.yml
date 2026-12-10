@@ -16,7 +16,7 @@ env:
 
 jobs:
   build:
-    runs-on: [self-hosted, Linux, wsl-herdr]
+    runs-on: [self-hosted, Linux, wsl]
     timeout-minutes: 90
     defaults:
       run:

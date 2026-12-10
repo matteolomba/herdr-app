@@ -1,4 +1,4 @@
-# Fork-only CI on the owner's WSL self-hosted runner (label wsl-herdr).
+# Fork-only CI on the owner's WSL self-hosted runner (label wsl).
 # Mirrors upstream ci.yml's Linux job gates: locked deps (cargo-deny),
 # full test suite for herdr-app + herdr-shell, vendored gpui-base tests,
 # Bun script tests and the documentation check. All requirements are
@@ -27,7 +27,7 @@ env:
 
 jobs:
   dependencies:
-    runs-on: [self-hosted, Linux, wsl-herdr]
+    runs-on: [self-hosted, Linux, wsl]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -48,7 +48,7 @@ jobs:
           rust-version: ${{ env.RUST_TOOLCHAIN }}
 
   platform-tests:
-    runs-on: [self-hosted, Linux, wsl-herdr]
+    runs-on: [self-hosted, Linux, wsl]
     timeout-minutes: 90
     defaults:
       run:
