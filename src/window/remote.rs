@@ -72,12 +72,20 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
 
     if let Some(rx) = crate::remote_view::take_input_receiver() {
         tasks.push(cx.spawn_in(window, async move |this, cx| {
+            let handle = cx.window_handle();
             while let Ok(event) = rx.recv().await {
-                if this
-                    .update_in(cx, |this, window, cx| this.remote_input(event, window, cx))
-                    .is_err()
-                {
-                    break;
+                match &event {
+                    ClientEvent::Paste { mode, text } => {
+                        if *mode == Mode::Control {
+                            let _ = this.update_in(cx, |this, window, cx| {
+                                this.remote_paste(text, window, cx)
+                            });
+                        }
+                    }
+                    _ => {
+                        let _ =
+                            handle.update(cx, |_, window, cx| remote_dispatch(event, window, cx));
+                    }
                 }
             }
         }));
@@ -256,106 +264,103 @@ fn browser_keystroke(
     })
 }
 
+/// Applies one browser input event to a window (control mode only;
+/// view-mode events never reach here). Runs through the window handle
+/// like platform input: dispatching from inside AppWindow's own update
+/// re-enters AppWindow during draw and panics (entity_map double lease).
+fn remote_dispatch(event: ClientEvent, window: &mut Window, cx: &mut gpui::App) {
+    match event {
+        ClientEvent::Key {
+            mode,
+            key,
+            ctrl,
+            meta,
+            alt,
+            shift,
+            ..
+        } => {
+            // Paste arrives as its own message; a forwarded Ctrl/Cmd+V
+            // would also paste from the local clipboard (double paste).
+            if mode == Mode::Control && (ctrl || meta) && key.eq_ignore_ascii_case("v") {
+                return;
+            }
+            if let Some(keystroke) = browser_keystroke(&key, ctrl, meta, alt, shift) {
+                window.dispatch_keystroke(keystroke, cx);
+            }
+        }
+        ClientEvent::Mouse {
+            kind,
+            x,
+            y,
+            button,
+            buttons,
+            ctrl,
+            meta,
+            alt,
+            shift,
+            ..
+        } => {
+            let scale = crate::remote_view::frame_scale();
+            let position = point(px(x / scale), px(y / scale));
+            let mods = modifiers(ctrl, meta, alt, shift);
+            let input = match kind {
+                MouseKind::Down => PlatformInput::MouseDown(MouseDownEvent {
+                    button: mouse_button(button),
+                    position,
+                    modifiers: mods,
+                    click_count: 1,
+                    first_mouse: true,
+                }),
+                MouseKind::Up => PlatformInput::MouseUp(MouseUpEvent {
+                    button: mouse_button(button),
+                    position,
+                    modifiers: mods,
+                    click_count: 1,
+                }),
+                MouseKind::Move => PlatformInput::MouseMove(MouseMoveEvent {
+                    position,
+                    pressed_button: pressed_button(buttons),
+                    modifiers: mods,
+                }),
+            };
+            window.dispatch_event(input, cx);
+        }
+        ClientEvent::Wheel {
+            x,
+            y,
+            dx,
+            dy,
+            line_mode,
+            ..
+        } => {
+            let scale = crate::remote_view::frame_scale();
+            let position = point(px(x / scale), px(y / scale));
+            let delta = if line_mode {
+                ScrollDelta::Lines(point(dx, dy))
+            } else {
+                ScrollDelta::Pixels(point(px(dx / scale), px(dy / scale)))
+            };
+            window.dispatch_event(
+                PlatformInput::Scroll(ScrollEvent {
+                    position,
+                    delta,
+                    modifiers: Modifiers::default(),
+                    touch_phase: TouchPhase::default(),
+                    source: ScrollSource::default(),
+                }),
+                cx,
+            );
+        }
+        ClientEvent::Paste { .. } => {}
+    }
+}
+
 impl AppWindow {
-    /// Applies one browser input event to this window (control mode
-    /// only; view-mode events never reach here).
-    pub(super) fn remote_input(
-        &mut self,
-        event: ClientEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            ClientEvent::Key {
-                mode,
-                key,
-                ctrl,
-                meta,
-                alt,
-                shift,
-                ..
-            } => {
-                // Paste arrives as its own message; a forwarded Ctrl/Cmd+V
-                // would also paste from the local clipboard (double paste).
-                if mode == Mode::Control && (ctrl || meta) && key.eq_ignore_ascii_case("v") {
-                    return;
-                }
-                if let Some(keystroke) = browser_keystroke(&key, ctrl, meta, alt, shift) {
-                    window.dispatch_keystroke(keystroke, cx);
-                }
-            }
-            ClientEvent::Mouse {
-                kind,
-                x,
-                y,
-                button,
-                buttons,
-                ctrl,
-                meta,
-                alt,
-                shift,
-                ..
-            } => {
-                let scale = crate::remote_view::frame_scale();
-                let position = point(px(x / scale), px(y / scale));
-                let mods = modifiers(ctrl, meta, alt, shift);
-                let input = match kind {
-                    MouseKind::Down => PlatformInput::MouseDown(MouseDownEvent {
-                        button: mouse_button(button),
-                        position,
-                        modifiers: mods,
-                        click_count: 1,
-                        first_mouse: true,
-                    }),
-                    MouseKind::Up => PlatformInput::MouseUp(MouseUpEvent {
-                        button: mouse_button(button),
-                        position,
-                        modifiers: mods,
-                        click_count: 1,
-                    }),
-                    MouseKind::Move => PlatformInput::MouseMove(MouseMoveEvent {
-                        position,
-                        pressed_button: pressed_button(buttons),
-                        modifiers: mods,
-                    }),
-                };
-                window.dispatch_event(input, cx);
-            }
-            ClientEvent::Wheel {
-                x,
-                y,
-                dx,
-                dy,
-                line_mode,
-                ..
-            } => {
-                let scale = crate::remote_view::frame_scale();
-                let position = point(px(x / scale), px(y / scale));
-                let delta = if line_mode {
-                    ScrollDelta::Lines(point(dx, dy))
-                } else {
-                    ScrollDelta::Pixels(point(px(dx / scale), px(dy / scale)))
-                };
-                window.dispatch_event(
-                    PlatformInput::Scroll(ScrollEvent {
-                        position,
-                        delta,
-                        modifiers: Modifiers::default(),
-                        touch_phase: TouchPhase::default(),
-                        source: ScrollSource::default(),
-                    }),
-                    cx,
-                );
-            }
-            ClientEvent::Paste { mode, text, .. } => {
-                if mode != Mode::Control {
-                    return;
-                }
-                if let Some(term) = self.focused_terminal(window, cx) {
-                    let view = term.view.clone();
-                    view.update(cx, |view, _cx| view.paste_text(&text));
-                }
-            }
+    /// Pastes browser-supplied text into the focused terminal (control mode).
+    pub(super) fn remote_paste(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(term) = self.focused_terminal(window, cx) {
+            let view = term.view.clone();
+            view.update(cx, |view, _cx| view.paste_text(text));
         }
     }
 }
