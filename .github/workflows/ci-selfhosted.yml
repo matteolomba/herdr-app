@@ -86,6 +86,7 @@ jobs:
         run: scripts/ci-sources restore
       - name: Build tests
         run: |
+          cargo clean -p herdr-app -p herdr-shell
           cargo test --locked -p herdr-app -p herdr-shell \
             --config 'profile.dev.package."*".opt-level=0' \
             --config 'profile.dev.package.herdr-shell.opt-level=0' \

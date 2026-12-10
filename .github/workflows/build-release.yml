@@ -55,7 +55,9 @@ jobs:
       - name: Keep unchanged sources fresh
         run: scripts/ci-sources restore
       - name: Build and pack
-        run: scripts/package
+        run: |
+          cargo clean -p herdr-app --release
+          scripts/package
       - name: Checksum
         run: |
           cd dist
