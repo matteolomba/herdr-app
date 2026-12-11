@@ -172,7 +172,7 @@ pub fn capture_rgba<C: gpui::AppContext>(
 
 /// Encode one captured frame as PNG bytes (sRGB, perceptual), as
 /// `save_shot` has always written it.
-fn encode_png_with(image: &image::RgbaImage, level: png::Compression) -> anyhow::Result(Vec<u8>) {
+fn encode_png_with(image: &image::RgbaImage, level: png::Compression) -> anyhow::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     let mut encoder = png::Encoder::new(&mut bytes, image.width(), image.height());
     encoder.set_color(png::ColorType::Rgba);
@@ -183,13 +183,13 @@ fn encode_png_with(image: &image::RgbaImage, level: png::Compression) -> anyhow:
     Ok(bytes)
 }
 
-pub fn encode_png(image: &image::RgbaImage) -> anyhow::Result(Vec<u8>) {
+pub fn encode_png(image: &image::RgbaImage) -> anyhow::Result<Vec<u8>> {
     encode_png_with(image, png::Compression::Default)
 }
 
 /// Fast-compression encode for streamed remote frames: a little larger
 /// on the wire, much cheaper per frame than the screenshot default.
-pub fn encode_png_fast(image: &image::RgbaImage) -> anyhow::Result(Vec<u8>) {
+pub fn encode_png_fast(image: &image::RgbaImage) -> anyhow::Result<Vec<u8>> {
     encode_png_with(image, png::Compression::Fast)
 }
 
