@@ -153,7 +153,10 @@ if (CONTROL) {
   }, { passive: false });
   window.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return; // paste event carries the text
-    if (["Tab", " ", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(e.key)) e.preventDefault();
+    // Every other key belongs to the app: no browser quick-find,
+    // scrolling, history navigation or shortcut takes it.
+    e.preventDefault();
+    e.stopPropagation();
     sendObj({ t: "key", key: e.key, code: e.code, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
   });
   window.addEventListener("paste", (e) => {
@@ -161,6 +164,12 @@ if (CONTROL) {
     const text = e.clipboardData?.getData("text") ?? "";
     if (text) sendObj({ t: "paste", text });
   });
+  // Right click and middle click act inside the app only: no browser
+  // context menu, no autoscroll, no text selection or drag.
+  window.addEventListener("contextmenu", (e) => e.preventDefault());
+  window.addEventListener("dragstart", (e) => e.preventDefault());
+  canvas.addEventListener("mousedown", (e) => e.preventDefault());
+  window.addEventListener("auxclick", (e) => e.preventDefault());
   canvas.addEventListener("focus", () => {});
 }
 </script>
