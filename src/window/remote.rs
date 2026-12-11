@@ -13,12 +13,15 @@ use gpui::{
 };
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Smallest window the browser may shrink the app to: below this the
 /// terminal layout has no usable columns.
 const MIN_REMOTE_WINDOW_WIDTH: f32 = 480.0;
 const MIN_REMOTE_WINDOW_HEIGHT: f32 = 320.0;
+
+/// Fastest animation frame for a connected viewer; input bypasses it.
+const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(66);
 
 /// Last frame sent per mode, for row-diff computation.
 struct FrameState {
@@ -80,6 +83,7 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
         tasks.push(cx.spawn_in(window, async move |this, cx| {
             let handle = cx.window_handle();
             while let Ok(event) = rx.recv().await {
+                crate::remote_view::note_input_pending();
                 match &event {
                     ClientEvent::Paste { mode, text } => {
                         if *mode == Mode::Control {
@@ -100,6 +104,7 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
     tasks.push(cx.spawn_in(window, async move |_this, cx| {
         let mut last: HashMap<Mode, FrameState> = HashMap::new();
         let mut last_cursor: Option<&'static str> = None;
+        let mut last_capture: Option<Instant> = None;
         loop {
             cx.background_executor()
                 .timer(Duration::from_millis(33))
@@ -127,9 +132,16 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
             let needs_redraw = handle
                 .update(cx, |_, window, _cx| window.needs_redraw())
                 .unwrap_or(true);
-            if !pending_full && !needs_redraw {
+            // Animated UI repaints continuously: cap animation frames
+            // at 15 fps, but render at once when input just arrived.
+            let input = crate::remote_view::take_input_pending();
+            let due = last_capture
+                .map(|t: Instant| t.elapsed() >= MIN_FRAME_INTERVAL)
+                .unwrap_or(true);
+            if !pending_full && !(needs_redraw && (input || due)) {
                 continue;
             }
+            last_capture = Some(Instant::now());
             (**cx).update(crate::terminal::flush_output_clock);
             let scale = handle
                 .update(cx, |_, window, _cx| window.scale_factor())

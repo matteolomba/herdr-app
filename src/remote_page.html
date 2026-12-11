@@ -30,6 +30,73 @@ let imgW = 0, imgH = 0;
 
 function setStatus(text) { statusEl.textContent = text; }
 
+let statusTimer = null;
+function flashStatus(text) {
+  setStatus(text);
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => setStatus(MODE + ": connected"), 1800);
+}
+
+// App -> browser clipboard. writeText needs a recent user gesture in
+// Firefox: the copy keypress that triggered it usually is one. When it
+// is not (or the browser refuses), fall back to a selected overlay the
+// person can copy with Ctrl+C.
+async function writeClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    flashStatus("copiato negli appunti");
+    return;
+  } catch {}
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.cssText = "position:fixed;left:-9999px;top:0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    if (ok) { flashStatus("copiato negli appunti"); return; }
+  } catch {}
+  showCopyOverlay(text);
+}
+
+function showCopyOverlay(text) {
+  document.getElementById("copy-overlay")?.remove();
+  const box = document.createElement("div");
+  box.id = "copy-overlay";
+  box.style.cssText =
+    "position:fixed;inset:0;z-index:3;background:rgba(0,0,0,.7);display:grid;place-items:center";
+  const ta = document.createElement("textarea");
+  ta.id = "copy-overlay-text";
+  ta.readOnly = true;
+  ta.value = text;
+  ta.style.cssText =
+    "width:min(80vw,640px);height:min(40vh,240px);font:13px monospace;padding:8px";
+  const hint = document.createElement("div");
+  hint.textContent = "Il browser ha rifiutato la copia: Ctrl+C, poi chiudi con Esc";
+  hint.style.cssText = "color:#ddd;font:13px system-ui;margin-top:8px";
+  const panel = document.createElement("div");
+  panel.append(ta, hint);
+  box.append(panel);
+  box.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { box.remove(); e.stopPropagation(); }
+  });
+  document.body.append(box);
+  ta.focus();
+  ta.select();
+}
+
+// Browser -> app clipboard, for keys that are not Ctrl+V (the paste
+// event): readText may prompt for permission and fails closed.
+async function pasteFromClipboard() {
+  try {
+    const text = await navigator.clipboard.readText();
+    if (text) sendObj({ t: "paste", text });
+  } catch {
+    flashStatus("appunti non leggibili: usa Ctrl+V");
+  }
+}
+
 function splitPngs(blob) {
   // PNG mint: split concatenated PNG streams at each IEND chunk end.
   const out = [];
@@ -94,7 +161,7 @@ function connect() {
         appCursor = m.cursor || "default";
         if (!dragging) canvas.style.cursor = appCursor;
       } else if (m.t === "clipboard") {
-        try { await navigator.clipboard.writeText(m.text); } catch {}
+        writeClipboard(m.text);
       } else if (m.t === "open") {
         window.open(m.url, "_blank", "noopener");
       } else if (m.t === "close") {
@@ -162,7 +229,14 @@ if (CONTROL) {
     sendObj({ t: "wheel", x: p.x, y: p.y, dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode === 1 ? "line" : "pixel" });
   }, { passive: false });
   window.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "v") return; // paste event carries the text
+    if (e.target && e.target.id === "copy-overlay-text") return; // overlay owns the keys
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "v") return; // paste event carries the text
+    if (((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "v") ||
+        (e.shiftKey && e.key === "Insert")) {
+      e.preventDefault();
+      pasteFromClipboard();
+      return;
+    }
     // Every other key belongs to the app: no browser quick-find,
     // scrolling, history navigation or shortcut takes it.
     e.preventDefault();
@@ -178,7 +252,12 @@ if (CONTROL) {
   // context menu, no autoscroll, no text selection or drag.
   window.addEventListener("contextmenu", (e) => e.preventDefault());
   window.addEventListener("dragstart", (e) => e.preventDefault());
-  canvas.addEventListener("mousedown", (e) => e.preventDefault());
+  canvas.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    // Middle click pastes, as terminals do elsewhere; the app cannot
+    // read this browser's clipboard on its own.
+    if (e.button === 1) pasteFromClipboard();
+  });
   window.addEventListener("auxclick", (e) => e.preventDefault());
   window.addEventListener("selectstart", (e) => e.preventDefault());
   for (const name of ["gesturestart", "gesturechange"]) {

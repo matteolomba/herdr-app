@@ -899,6 +899,20 @@ fn client_event(text: &str, mode: Mode) -> Option<ClientEvent> {
 /// capture loop (window/remote.rs) for input coordinate mapping.
 static FRAME_SCALE: LazyLock<Mutex<f32>> = LazyLock::new(|| Mutex::new(1.0));
 
+/// Set when browser input arrives, so the capture loop renders at once
+/// instead of waiting for the animation throttle.
+static INPUT_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// Notes that a viewer sent input.
+pub fn note_input_pending() {
+    INPUT_PENDING.store(true, Ordering::Relaxed);
+}
+
+/// Clears and returns the pending-input flag.
+pub fn take_input_pending() -> bool {
+    INPUT_PENDING.swap(false, Ordering::Relaxed)
+}
+
 /// Records the scale factor of the most recent captured frame.
 pub fn set_frame_geometry(scale: f32) {
     *FRAME_SCALE.lock().unwrap_or_else(|e| e.into_inner()) = if scale > 0.0 { scale } else { 1.0 };
