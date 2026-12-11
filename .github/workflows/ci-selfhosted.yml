@@ -123,3 +123,23 @@ jobs:
         run: |
           bun test scripts/docs.test.ts
           bun scripts/docs.ts check
+
+  cleanup-disk:
+    if: always()
+    needs: [dependencies, platform-tests]
+    runs-on: [self-hosted, Linux, wsl]
+    steps:
+      - name: Cleanup runner disk
+        run: |
+          set +e
+          echo "--- disk before ---"
+          df -h "$GITHUB_WORKSPACE" 2>/dev/null | tail -1
+          DIAG="$(dirname "$(dirname "$(dirname "$GITHUB_WORKSPACE")")")/_diag"
+          [ -d "$DIAG" ] && find "$DIAG" -type f -mtime +1 -delete 2>/dev/null
+          [ -n "$RUNNER_TEMP" ] && find "$RUNNER_TEMP" -mindepth 1 -mtime +0 -exec rm -rf {} + 2>/dev/null
+          find "$HOME/.cargo/registry/cache" -name "*.crate" -mtime +7 -delete 2>/dev/null
+          find "$HOME/.cache/zig" -type f -mtime +7 -delete 2>/dev/null
+          rm -rf "$GITHUB_WORKSPACE/dist" 2>/dev/null
+          find "$HOME/.cache" -maxdepth 2 -name "*.tgz" -mtime +1 -delete 2>/dev/null
+          echo "--- disk after ---"
+          df -h "$GITHUB_WORKSPACE" 2>/dev/null | tail -1
