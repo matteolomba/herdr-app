@@ -3344,6 +3344,15 @@ impl Window {
         self.platform_window.resize(size);
     }
 
+    /// The cursor style the app wants at the current pointer position:
+    /// the active drag style, else the hover-aware style of the last
+    /// rendered frame (what reset_cursor_style would hand the platform).
+    pub fn app_cursor_style(&self, cx: &App) -> CursorStyle {
+        cx.active_drag_cursor_style()
+            .or_else(|| self.rendered_frame.cursor_style(self))
+            .unwrap_or(CursorStyle::Arrow)
+    }
+
     /// Returns whether or not the window is currently fullscreen
     pub fn is_fullscreen(&self) -> bool {
         self.platform_window.is_fullscreen()

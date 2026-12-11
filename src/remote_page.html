@@ -2,7 +2,11 @@
 <meta charset="utf-8">
 <title>Herdr remote (__MODE__)</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #111; }
+  html, body {
+    margin: 0; height: 100%; background: #111;
+    user-select: none; -webkit-user-select: none;
+    touch-action: none; overscroll-behavior: none;
+  }
   #status {
     position: fixed; top: 0; left: 0; z-index: 2;
     color: #ddd; background: rgba(0,0,0,.55);
@@ -10,7 +14,7 @@
     border-radius: 0 0 8px 0; pointer-events: none;
   }
   #wrap { height: 100%; overflow: hidden; display: grid; place-items: center; }
-  canvas { image-rendering: pixelated; }
+  canvas { image-rendering: pixelated; cursor: default; }
 </style>
 <div id="status">connecting…</div>
 <div id="wrap"><canvas id="c" tabindex="0"></canvas></div>
@@ -84,6 +88,8 @@ function connect() {
         setStatus(MODE + (m.identity ? " — " + m.identity : "") + (CONTROL ? "" : " (watch only)"));
       } else if (m.t === "frame") {
         pending = m;
+        appCursor = m.cursor || "default";
+        if (!dragging) canvas.style.cursor = appCursor;
       } else if (m.t === "clipboard") {
         try { await navigator.clipboard.writeText(m.text); } catch {}
       } else if (m.t === "open") {
@@ -170,6 +176,25 @@ if (CONTROL) {
   window.addEventListener("dragstart", (e) => e.preventDefault());
   canvas.addEventListener("mousedown", (e) => e.preventDefault());
   window.addEventListener("auxclick", (e) => e.preventDefault());
+  window.addEventListener("selectstart", (e) => e.preventDefault());
+  for (const name of ["gesturestart", "gesturechange"]) {
+    window.addEventListener(name, (e) => e.preventDefault());
+  }
+  window.addEventListener("touchstart", (e) => e.preventDefault(), { passive: false });
+  window.addEventListener("touchmove", (e) => e.preventDefault(), { passive: false });
+  // While a button is held, show the drag cursor even if the app has
+  // not reported one yet (it takes over again on the next frame).
+  canvas.addEventListener("mousedown", (e) => {
+    if (e.button === 0) dragging = true;
+    canvas.style.cursor = appCursor === "default" ? "grabbing" : appCursor;
+  });
+  window.addEventListener("mouseup", () => {
+    dragging = false;
+    canvas.style.cursor = appCursor;
+  });
+  canvas.addEventListener("mousemove", () => {
+    if (dragging && appCursor === "default") canvas.style.cursor = "grabbing";
+  });
   canvas.addEventListener("focus", () => {});
 }
 </script>

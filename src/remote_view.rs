@@ -866,11 +866,14 @@ fn client_event(text: &str, mode: Mode) -> Option<ClientEvent> {
                 shift: flag("shift"),
             })
         }
+        // The DOM reports wheel motion in page coordinates (positive =
+        // content moves up, the usual desktop convention); the app's
+        // scroll delta uses the opposite sign, so invert here.
         "wheel" => Some(ClientEvent::Wheel {
             x: num("x"),
             y: num("y"),
-            dx: num("dx"),
-            dy: num("dy"),
+            dx: -num("dx"),
+            dy: -num("dy"),
             line_mode: v.get("mode").and_then(serde_json::Value::as_str) == Some("line"),
         }),
         "paste" => Some(ClientEvent::Paste {
@@ -910,6 +913,37 @@ impl ModeState {
 pub fn statuses() -> serde_json::Value {
     serde_json::json!({ "view": status(Mode::View), "control": status(Mode::Control) })
 }
+
+/// CSS cursor name for a gpui cursor style, so the browser pointer
+/// mirrors what the app itself would show (hand over links, beam over
+/// text, grab/grabbing while dragging, resize arrows on splitters).
+pub fn cursor_css(style: gpui::CursorStyle) -> &'static str {
+    use gpui::CursorStyle as C;
+    match style {
+        C::Arrow => "default",
+        C::IBeam => "text",
+        C::Crosshair => "crosshair",
+        C::ClosedHand => "grabbing",
+        C::OpenHand => "grab",
+        C::PointingHand => "pointer",
+        C::ResizeLeft => "w-resize",
+        C::ResizeRight => "e-resize",
+        C::ResizeLeftRight => "ew-resize",
+        C::ResizeUp => "n-resize",
+        C::ResizeDown => "s-resize",
+        C::ResizeUpDown => "ns-resize",
+        C::ResizeUpLeftDownRight => "nesw-resize",
+        C::ResizeUpRightDownLeft => "nwse-resize",
+        C::ResizeColumn => "col-resize",
+        C::ResizeRow => "row-resize",
+        C::IBeamCursorForVerticalLayout => "vertical-text",
+        C::OperationNotAllowed => "not-allowed",
+        C::DragLink => "alias",
+        C::DragCopy => "copy",
+        C::ContextualMenu => "context-menu",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1029,5 +1063,23 @@ mod tests {
             other => panic!("resize not parsed: {other:?}"),
         }
         assert!(client_event(r#"{"t":"nope"}"#, Mode::Control).is_none());
+    }
+
+    #[test]
+    fn wheel_inverts_browser_sign_and_cursor_maps_to_css() {
+        match client_event(
+            r#"{"t":"wheel","x":1,"y":2,"dx":0,"dy":120}"#,
+            Mode::Control,
+        ) {
+            Some(ClientEvent::Wheel { dy, dx, .. }) => assert_eq!((dx, dy), (0.0, -120.0)),
+            other => panic!("wheel not parsed: {other:?}"),
+        }
+        use gpui::CursorStyle as C;
+        assert_eq!(cursor_css(C::Arrow), "default");
+        assert_eq!(cursor_css(C::PointingHand), "pointer");
+        assert_eq!(cursor_css(C::IBeam), "text");
+        assert_eq!(cursor_css(C::ClosedHand), "grabbing");
+        assert_eq!(cursor_css(C::OpenHand), "grab");
+        assert_eq!(cursor_css(C::ResizeLeftRight), "ew-resize");
     }
 }

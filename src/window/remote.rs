@@ -125,6 +125,11 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
             let Some(image) = crate::control::capture_rgba(handle, cx).ok() else {
                 continue;
             };
+            let cursor = handle
+                .update(cx, |_, window, cx| {
+                    crate::remote_view::cursor_css(window.app_cursor_style(cx))
+                })
+                .unwrap_or("default");
             crate::remote_view::set_frame_geometry(scale);
             let (w, h) = (image.width(), image.height());
             let rows = row_hashes(&image);
@@ -173,6 +178,7 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
                         "lw": w as f32 / scale,
                         "lh": h as f32 / scale,
                         "rects": rects,
+                        "cursor": cursor,
                     })
                     .to_string();
                     crate::remote_view::send_frame(mode, viewer.id, header, pngs);
