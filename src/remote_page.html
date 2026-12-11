@@ -17,7 +17,7 @@
   canvas { image-rendering: pixelated; cursor: default; }
   #fpsbar {
     position: fixed; top: 30px; left: 0; z-index: 2;
-    display: none; gap: 2px; padding: 3px 6px;
+    display: none; gap: 2px; padding: 3px 6px; flex-wrap: wrap; max-width: 72vw;
     background: rgba(0,0,0,.55); border-radius: 0 0 8px 0;
     font: 12px system-ui, sans-serif; color: #999;
   }
@@ -26,9 +26,10 @@
     font: inherit; padding: 1px 6px; border-radius: 4px; cursor: pointer;
   }
   #fpsbar button.active { color: #fff; border-color: #888; }
+  #fpsbar .sep { width: 8px; }
 </style>
 <div id="status">connecting…</div>
-<div id="fpsbar"><button data-ms="0">Auto</button><button data-ms="66">15</button><button data-ms="33">30</button><button data-ms="16">60</button></div>
+<div id="fpsbar"><button data-ms="0">Auto</button><button data-ms="66">15</button><button data-ms="33">30</button><button data-ms="16">60</button><span class="sep"></span><button data-comp="0" title="Compressione veloce: frame piu grandi, meno CPU">Vel</button><button data-comp="1" title="Compressione standard">Std</button><button data-comp="2" title="Compressione massima: frame piu piccoli, piu CPU">Max</button><span class="sep"></span><button data-scale="100" title="Finestra remota a risoluzione piena">100%</button><button data-scale="75" title="Finestra remota al 75%: meno pixel, meno CPU">75%</button><button data-scale="50" title="Finestra remota al 50%: meno pixel, meno CPU">50%</button></div>
 
 <div id="wrap"><canvas id="c" tabindex="0"></canvas></div>
 <script>
@@ -161,7 +162,7 @@ function connect() {
   setStatus(MODE + ": connecting…");
   ws.onopen = () => {
     setStatus(MODE + ": connected");
-    if (CONTROL) { canvas.focus(); sendResize(); sendFps(); }
+    if (CONTROL) { canvas.focus(); sendResize(); sendFps(); sendComp(); }
   };
   ws.onmessage = async (ev) => {
     if (typeof ev.data === "string") {
@@ -202,7 +203,7 @@ const REMOTE_RESIZE = CONTROL && !new URLSearchParams(location.search).has("scal
 let resizeTimer = null;
 function sendResize() {
   if (!REMOTE_RESIZE) return;
-  sendObj({ t: "resize", w: Math.round(window.innerWidth), h: Math.round(window.innerHeight) });
+  sendObj({ t: "resize", w: Math.round(window.innerWidth * scalePct / 100), h: Math.round(window.innerHeight * scalePct / 100) });
 }
 window.addEventListener("resize", () => {
   clearTimeout(resizeTimer);
@@ -220,14 +221,51 @@ function sendFps() {
 }
 if (CONTROL) {
   fpsBar.style.display = "flex";
-  for (const btn of fpsBar.querySelectorAll("button")) {
+  for (const btn of fpsBar.querySelectorAll("button[data-ms]")) {
     if (parseInt(btn.dataset.ms, 10) === fpsMs) btn.classList.add("active");
     btn.addEventListener("click", () => {
       fpsMs = parseInt(btn.dataset.ms, 10);
       try { localStorage.setItem("herdr-fps", String(fpsMs)); } catch {}
-      for (const b of fpsBar.querySelectorAll("button")) b.classList.toggle("active", b === btn);
+      for (const b of fpsBar.querySelectorAll("button[data-ms]")) b.classList.toggle("active", b === btn);
       sendFps();
       flashStatus(fpsMs === 0 ? "fps: auto" : "fps: " + Math.round(1000 / fpsMs));
+      btn.blur();
+      canvas.focus();
+    });
+  }
+}
+// Compression level and remote-window scale, same bar, persisted.
+let compLevel = 0;
+let scalePct = 100;
+try {
+  compLevel = parseInt(localStorage.getItem("herdr-comp") || "0", 10);
+  scalePct = parseInt(localStorage.getItem("herdr-scale") || "100", 10);
+} catch {}
+function sendComp() {
+  if (!CONTROL) return;
+  sendObj({ t: "comp", level: compLevel });
+}
+if (CONTROL) {
+  for (const btn of fpsBar.querySelectorAll("button[data-comp]")) {
+    if (parseInt(btn.dataset.comp, 10) === compLevel) btn.classList.add("active");
+    btn.addEventListener("click", () => {
+      compLevel = parseInt(btn.dataset.comp, 10);
+      try { localStorage.setItem("herdr-comp", String(compLevel)); } catch {}
+      for (const b of fpsBar.querySelectorAll("button[data-comp]")) b.classList.toggle("active", b === btn);
+      sendComp();
+      flashStatus("comp: " + ["veloce", "standard", "massima"][compLevel]);
+      btn.blur();
+      canvas.focus();
+    });
+  }
+  for (const btn of fpsBar.querySelectorAll("button[data-scale]")) {
+    if (parseInt(btn.dataset.scale, 10) === scalePct) btn.classList.add("active");
+    btn.addEventListener("click", () => {
+      scalePct = parseInt(btn.dataset.scale, 10);
+      try { localStorage.setItem("herdr-scale", String(scalePct)); } catch {}
+      for (const b of fpsBar.querySelectorAll("button[data-scale]")) b.classList.toggle("active", b === btn);
+      sendResize();
+      flashStatus("scala: " + scalePct + "%");
       btn.blur();
       canvas.focus();
     });

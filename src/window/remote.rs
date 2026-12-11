@@ -79,13 +79,14 @@ fn encode_rect(image: &image::RgbaImage, rect: (u32, u32, u32, u32)) -> Option<V
     if w == 0 || h == 0 {
         return None;
     }
+    let level = crate::remote_view::frame_compression();
     // Full-frame rects (first frame, resize) encode in place instead
     // of copying the whole image first.
     if x == 0 && y == 0 && w == image.width() && h == image.height() {
-        return crate::control::encode_png_fast(image).ok();
+        return crate::control::encode_png_level(image, level).ok();
     }
     let cropped = image::imageops::crop_imm(image, x, y, w, h).to_image();
-    crate::control::encode_png_fast(&cropped).ok()
+    crate::control::encode_png_level(&cropped, level).ok()
 }
 
 /// Spawns the capture and input loops; the caller keeps the tasks in
@@ -444,6 +445,7 @@ fn remote_dispatch(event: ClientEvent, window: &mut Window, cx: &mut gpui::App) 
             ));
         }
         ClientEvent::Fps { ms } => crate::remote_view::set_frame_interval_ms(ms),
+        ClientEvent::Comp { level } => crate::remote_view::set_frame_compression(level),
     }
 }
 

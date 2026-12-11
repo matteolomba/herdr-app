@@ -193,6 +193,18 @@ pub fn encode_png_fast(image: &image::RgbaImage) -> anyhow::Result<Vec<u8>> {
     encode_png_with(image, png::Compression::Fast)
 }
 
+/// Remote-frame encode at the browser-chosen level: 0 fast (default,
+/// cheapest on a software-rendered host), 1 default, 2 best (smallest
+/// frames, most encode CPU).
+pub fn encode_png_level(image: &image::RgbaImage, level: u32) -> anyhow::Result<Vec<u8>> {
+    let level = match level {
+        1 => png::Compression::Default,
+        2 => png::Compression::Best,
+        _ => png::Compression::Fast,
+    };
+    encode_png_with(image, level)
+}
+
 /// Encode before opening the destination: GPU errors must not truncate a good shot.
 pub fn save_shot<C: gpui::AppContext>(
     window: gpui::AnyWindowHandle,

@@ -302,6 +302,9 @@ pub enum ClientEvent {
     Fps {
         ms: u32,
     },
+    Comp {
+        level: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -897,6 +900,9 @@ fn client_event(text: &str, mode: Mode) -> Option<ClientEvent> {
         "fps" => Some(ClientEvent::Fps {
             ms: num("ms") as u32,
         }),
+        "comp" => Some(ClientEvent::Comp {
+            level: num("level") as u32,
+        }),
         _ => None,
     }
 }
@@ -930,6 +936,18 @@ pub fn set_frame_interval_ms(ms: u32) {
 
 pub fn frame_interval_ms() -> u32 {
     FRAME_INTERVAL_MS.load(Ordering::Relaxed)
+}
+
+/// Browser-chosen PNG compression level for remote frames:
+/// 0 fast (default), 1 default, 2 best.
+static FRAME_COMPRESSION: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_frame_compression(level: u32) {
+    FRAME_COMPRESSION.store(level.min(2), Ordering::Relaxed);
+}
+
+pub fn frame_compression() -> u32 {
+    FRAME_COMPRESSION.load(Ordering::Relaxed)
 }
 
 /// Records the scale factor of the most recent captured frame.
@@ -1118,6 +1136,10 @@ mod tests {
         match client_event(r#"{"t":"fps","ms":33}"#, Mode::Control) {
             Some(ClientEvent::Fps { ms }) => assert_eq!(ms, 33),
             other => panic!("fps not parsed: {other:?}"),
+        }
+        match client_event(r#"{"t":"comp","level":2}"#, Mode::Control) {
+            Some(ClientEvent::Comp { level }) => assert_eq!(level, 2),
+            other => panic!("comp not parsed: {other:?}"),
         }
         assert!(client_event(r#"{"t":"nope"}"#, Mode::Control).is_none());
     }
