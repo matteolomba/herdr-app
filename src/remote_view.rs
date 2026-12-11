@@ -295,6 +295,10 @@ pub enum ClientEvent {
         mode: Mode,
         text: String,
     },
+    Resize {
+        w: f32,
+        h: f32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -873,6 +877,10 @@ fn client_event(text: &str, mode: Mode) -> Option<ClientEvent> {
             mode,
             text: v.get("text")?.as_str()?.to_string(),
         }),
+        "resize" => Some(ClientEvent::Resize {
+            w: num("w"),
+            h: num("h"),
+        }),
         _ => None,
     }
 }
@@ -1010,5 +1018,16 @@ mod tests {
         let cfg2 = ModeConfig::from_settings(Mode::Control, &settings2).unwrap();
         assert_eq!(start(Mode::Control, cfg2).unwrap()["running"], true);
         stop(Mode::Control);
+    }
+
+    #[test]
+    fn browser_events_parse_resize_and_reject_unknown() {
+        match client_event(r#"{"t":"resize","w":1280,"h":820}"#, Mode::Control) {
+            Some(ClientEvent::Resize { w, h }) => {
+                assert_eq!((w, h), (1280.0, 820.0));
+            }
+            other => panic!("resize not parsed: {other:?}"),
+        }
+        assert!(client_event(r#"{"t":"nope"}"#, Mode::Control).is_none());
     }
 }

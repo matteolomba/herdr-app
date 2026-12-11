@@ -9,10 +9,16 @@ use crate::remote_view::{ClientEvent, Mode, MouseKind, ViewerId};
 use gpui::{
     Context, Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     PlatformInput, ScrollDelta, ScrollEvent, ScrollSource, Task, TouchPhase, Window, point, px,
+    size,
 };
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
+
+/// Smallest window the browser may shrink the app to: below this the
+/// terminal layout has no usable columns.
+const MIN_REMOTE_WINDOW_WIDTH: f32 = 480.0;
+const MIN_REMOTE_WINDOW_HEIGHT: f32 = 320.0;
 
 /// Last frame sent per mode, for row-diff computation.
 struct FrameState {
@@ -352,6 +358,21 @@ fn remote_dispatch(event: ClientEvent, window: &mut Window, cx: &mut gpui::App) 
             );
         }
         ClientEvent::Paste { .. } => {}
+        ClientEvent::Resize { w, h } => {
+            // The browser viewport decides the window size (remote
+            // resizing: the terminal reflows at the right column count),
+            // clamped to the display and to a usable minimum.
+            let display = cx
+                .displays()
+                .first()
+                .map(|d| d.bounds().size())
+                .map(|s| (f32::from(s.width), f32::from(s.height)));
+            let (max_w, max_h) = display.unwrap_or((w, h));
+            window.resize(size(
+                px(w.clamp(MIN_REMOTE_WINDOW_WIDTH, max_w)),
+                px(h.clamp(MIN_REMOTE_WINDOW_HEIGHT, max_h)),
+            ));
+        }
     }
 }
 

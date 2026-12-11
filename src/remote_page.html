@@ -75,7 +75,7 @@ function connect() {
   setStatus(MODE + ": connecting…");
   ws.onopen = () => {
     setStatus(MODE + ": connected");
-    if (CONTROL) canvas.focus();
+    if (CONTROL) { canvas.focus(); sendResize(); }
   };
   ws.onmessage = async (ev) => {
     if (typeof ev.data === "string") {
@@ -103,6 +103,20 @@ function connect() {
 }
 
 connect();
+
+// Remote resizing (control only): the app window follows the browser
+// viewport, so the terminal reflows at the right column count instead of
+// being scaled. `?scale` keeps local scaling (window stays as it is).
+const REMOTE_RESIZE = CONTROL && !new URLSearchParams(location.search).has("scale");
+let resizeTimer = null;
+function sendResize() {
+  if (!REMOTE_RESIZE) return;
+  sendObj({ t: "resize", w: Math.round(window.innerWidth), h: Math.round(window.innerHeight) });
+}
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(sendResize, 250);
+});
 
 function imagePos(e) {
   const r = canvas.getBoundingClientRect();
