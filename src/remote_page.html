@@ -15,8 +15,21 @@
   }
   #wrap { height: 100%; overflow: hidden; display: grid; place-items: center; }
   canvas { image-rendering: pixelated; cursor: default; }
+  #fpsbar {
+    position: fixed; top: 30px; left: 0; z-index: 2;
+    display: none; gap: 2px; padding: 3px 6px;
+    background: rgba(0,0,0,.55); border-radius: 0 0 8px 0;
+    font: 12px system-ui, sans-serif; color: #999;
+  }
+  #fpsbar button {
+    background: transparent; border: 1px solid transparent; color: #999;
+    font: inherit; padding: 1px 6px; border-radius: 4px; cursor: pointer;
+  }
+  #fpsbar button.active { color: #fff; border-color: #888; }
 </style>
 <div id="status">connecting…</div>
+<div id="fpsbar"><button data-ms="0">Auto</button><button data-ms="66">15</button><button data-ms="33">30</button><button data-ms="16">60</button></div>
+
 <div id="wrap"><canvas id="c" tabindex="0"></canvas></div>
 <script>
 "use strict";
@@ -24,7 +37,7 @@ const MODE = "__MODE__";
 const CONTROL = MODE === "control";
 const statusEl = document.getElementById("status");
 const canvas = document.getElementById("c");
-const ctx = canvas.getContext("2d");
+const ctx = canvas.getContext("2d", { alpha: false });
 let pending = null; // {rects, w, h} awaiting its binary message
 let imgW = 0, imgH = 0;
 let dragging = false;
@@ -148,7 +161,7 @@ function connect() {
   setStatus(MODE + ": connecting…");
   ws.onopen = () => {
     setStatus(MODE + ": connected");
-    if (CONTROL) { canvas.focus(); sendResize(); }
+    if (CONTROL) { canvas.focus(); sendResize(); sendFps(); }
   };
   ws.onmessage = async (ev) => {
     if (typeof ev.data === "string") {
@@ -196,6 +209,34 @@ window.addEventListener("resize", () => {
   resizeTimer = setTimeout(sendResize, 250);
 });
 
+// FPS selector (control only, top-left): Auto = tiers by activity,
+// otherwise a fixed frame interval.
+const fpsBar = document.getElementById("fpsbar");
+let fpsMs = 0;
+try { fpsMs = parseInt(localStorage.getItem("herdr-fps") || "0", 10); } catch {}
+function sendFps() {
+  if (!CONTROL) return;
+  sendObj({ t: "fps", ms: fpsMs });
+}
+if (CONTROL) {
+  fpsBar.style.display = "flex";
+  for (const btn of fpsBar.querySelectorAll("button")) {
+    if (parseInt(btn.dataset.ms, 10) === fpsMs) btn.classList.add("active");
+    btn.addEventListener("click", () => {
+      fpsMs = parseInt(btn.dataset.ms, 10);
+      try { localStorage.setItem("herdr-fps", String(fpsMs)); } catch {}
+      for (const b of fpsBar.querySelectorAll("button")) b.classList.toggle("active", b === btn);
+      sendFps();
+      flashStatus(fpsMs === 0 ? "fps: auto" : "fps: " + Math.round(1000 / fpsMs));
+      btn.blur();
+      canvas.focus();
+    });
+  }
+}
+function inFpsBar(e) {
+  return e.target && e.target.closest && e.target.closest("#fpsbar");
+}
+
 function imagePos(e) {
   const r = canvas.getBoundingClientRect();
   if (!r.width || !imgW) return null;
@@ -216,6 +257,7 @@ if (CONTROL) {
     sendObj({ t: "mouse", kind: "down", x: p.x, y: p.y, button: e.button, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
   });
   window.addEventListener("mouseup", (e) => {
+    if (inFpsBar(e)) return;
     const p = imagePos(e); if (!p) return;
     sendObj({ t: "mouse", kind: "up", x: p.x, y: p.y, button: e.button, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
   });

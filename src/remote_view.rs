@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::net::IpAddr;
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -298,6 +298,9 @@ pub enum ClientEvent {
     Resize {
         w: f32,
         h: f32,
+    },
+    Fps {
+        ms: u32,
     },
 }
 
@@ -891,6 +894,9 @@ fn client_event(text: &str, mode: Mode) -> Option<ClientEvent> {
             w: num("w"),
             h: num("h"),
         }),
+        "fps" => Some(ClientEvent::Fps {
+            ms: num("ms") as u32,
+        }),
         _ => None,
     }
 }
@@ -911,6 +917,19 @@ pub fn note_input_pending() {
 /// Clears and returns the pending-input flag.
 pub fn take_input_pending() -> bool {
     INPUT_PENDING.swap(false, Ordering::Relaxed)
+}
+
+/// Manual frame interval (ms) chosen in the browser, 0 = automatic
+/// tiers. Clamped so a stray value cannot stall or spin the loop.
+static FRAME_INTERVAL_MS: AtomicU32 = AtomicU32::new(0);
+
+pub fn set_frame_interval_ms(ms: u32) {
+    let v = if ms == 0 { 0 } else { ms.clamp(8, 250) };
+    FRAME_INTERVAL_MS.store(v, Ordering::Relaxed);
+}
+
+pub fn frame_interval_ms() -> u32 {
+    FRAME_INTERVAL_MS.load(Ordering::Relaxed)
 }
 
 /// Records the scale factor of the most recent captured frame.
@@ -1095,6 +1114,10 @@ mod tests {
                 assert_eq!((w, h), (1280.0, 820.0));
             }
             other => panic!("resize not parsed: {other:?}"),
+        }
+        match client_event(r#"{"t":"fps","ms":33}"#, Mode::Control) {
+            Some(ClientEvent::Fps { ms }) => assert_eq!(ms, 33),
+            other => panic!("fps not parsed: {other:?}"),
         }
         assert!(client_event(r#"{"t":"nope"}"#, Mode::Control).is_none());
     }

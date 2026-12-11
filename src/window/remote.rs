@@ -21,7 +21,7 @@ const MIN_REMOTE_WINDOW_WIDTH: f32 = 480.0;
 const MIN_REMOTE_WINDOW_HEIGHT: f32 = 320.0;
 
 /// Fastest animation frame while the viewer is actively interacting.
-const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(66);
+const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(33);
 /// Animation rate while only watching (no recent input): a heartbeat
 /// for spinners, at a third of the cost. Input renders at once.
 const IDLE_FRAME_INTERVAL: Duration = Duration::from_millis(200);
@@ -122,7 +122,7 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
         let mut last_input: Option<Instant> = None;
         loop {
             cx.background_executor()
-                .timer(Duration::from_millis(33))
+                .timer(Duration::from_millis(16))
                 .await;
             let any_view = !crate::remote_view::state(Mode::View)
                 .lock()
@@ -153,10 +153,15 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
             if input {
                 last_input = Some(Instant::now());
             }
-            let interval = match last_input {
-                Some(t) if t.elapsed() < ACTIVE_WINDOW => MIN_FRAME_INTERVAL,
-                Some(t) if t.elapsed() < WATCH_WINDOW => IDLE_FRAME_INTERVAL,
-                _ => STILL_FRAME_INTERVAL,
+            let manual_ms = crate::remote_view::frame_interval_ms();
+            let interval = if manual_ms != 0 {
+                Duration::from_millis(manual_ms as u64)
+            } else {
+                match last_input {
+                    Some(t) if t.elapsed() < ACTIVE_WINDOW => MIN_FRAME_INTERVAL,
+                    Some(t) if t.elapsed() < WATCH_WINDOW => IDLE_FRAME_INTERVAL,
+                    _ => STILL_FRAME_INTERVAL,
+                }
             };
             let due = last_capture
                 .map(|t: Instant| t.elapsed() >= interval)
@@ -438,6 +443,7 @@ fn remote_dispatch(event: ClientEvent, window: &mut Window, cx: &mut gpui::App) 
                 px(h.clamp(MIN_REMOTE_WINDOW_HEIGHT, max_h)),
             ));
         }
+        ClientEvent::Fps { ms } => crate::remote_view::set_frame_interval_ms(ms),
     }
 }
 
