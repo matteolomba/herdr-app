@@ -20,8 +20,13 @@ use std::time::{Duration, Instant};
 const MIN_REMOTE_WINDOW_WIDTH: f32 = 480.0;
 const MIN_REMOTE_WINDOW_HEIGHT: f32 = 320.0;
 
-/// Fastest animation frame for a connected viewer; input bypasses it.
+/// Fastest animation frame while the viewer is actively interacting.
 const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(66);
+/// Animation rate while only watching (no recent input): a heartbeat
+/// for spinners, at a third of the cost. Input renders at once.
+const IDLE_FRAME_INTERVAL: Duration = Duration::from_millis(200);
+/// How long after the last input the faster rate applies.
+const ACTIVE_WINDOW: Duration = Duration::from_secs(2);
 
 /// Last frame sent per mode, for row-diff computation.
 struct FrameState {
@@ -71,7 +76,7 @@ fn encode_rect(image: &image::RgbaImage, rect: (u32, u32, u32, u32)) -> Option<V
         return None;
     }
     let cropped = image::imageops::crop_imm(image, x, y, w, h).to_image();
-    crate::control::encode_png(&cropped).ok()
+    crate::control::encode_png_fast(&cropped).ok()
 }
 
 /// Spawns the capture and input loops; the caller keeps the tasks in
@@ -105,6 +110,7 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
         let mut last: HashMap<Mode, FrameState> = HashMap::new();
         let mut last_cursor: Option<&'static str> = None;
         let mut last_capture: Option<Instant> = None;
+        let mut last_input: Option<Instant> = None;
         loop {
             cx.background_executor()
                 .timer(Duration::from_millis(33))
@@ -132,11 +138,18 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
             let needs_redraw = handle
                 .update(cx, |_, window, _cx| window.needs_redraw())
                 .unwrap_or(true);
-            // Animated UI repaints continuously: cap animation frames
-            // at 15 fps, but render at once when input just arrived.
+            // Animated UI repaints continuously: cap animation frames,
+            // but render at once when input just arrived.
             let input = crate::remote_view::take_input_pending();
+            if input {
+                last_input = Some(Instant::now());
+            }
+            let interval = match last_input {
+                Some(t) if t.elapsed() < ACTIVE_WINDOW => MIN_FRAME_INTERVAL,
+                _ => IDLE_FRAME_INTERVAL,
+            };
             let due = last_capture
-                .map(|t: Instant| t.elapsed() >= MIN_FRAME_INTERVAL)
+                .map(|t: Instant| t.elapsed() >= interval)
                 .unwrap_or(true);
             if !pending_full && !(needs_redraw && (input || due)) {
                 continue;

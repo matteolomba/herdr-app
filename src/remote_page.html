@@ -27,6 +27,8 @@ const canvas = document.getElementById("c");
 const ctx = canvas.getContext("2d");
 let pending = null; // {rects, w, h} awaiting its binary message
 let imgW = 0, imgH = 0;
+let dragging = false;
+let appCursor = "default";
 
 function setStatus(text) { statusEl.textContent = text; }
 
