@@ -118,8 +118,19 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
                 last.clear();
                 continue;
             }
-            (**cx).update(crate::terminal::flush_output_clock);
             let handle = cx.window_handle();
+            // Nothing to render and no viewer waiting for its first
+            // frame: skip the whole capture (the expensive part) so an
+            // idle session costs almost nothing.
+            let pending_full = crate::remote_view::full_pending(Mode::View)
+                || crate::remote_view::full_pending(Mode::Control);
+            let needs_redraw = handle
+                .update(cx, |_, window, _cx| window.needs_redraw())
+                .unwrap_or(true);
+            if !pending_full && !needs_redraw {
+                continue;
+            }
+            (**cx).update(crate::terminal::flush_output_clock);
             let scale = handle
                 .update(cx, |_, window, _cx| window.scale_factor())
                 .unwrap_or(1.0);
@@ -138,6 +149,9 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
             crate::remote_view::set_frame_geometry(scale);
             let (w, h) = (image.width(), image.height());
             let rows = row_hashes(&image);
+            // One encode per changed rect per tick, shared by every
+            // viewer that needs the same rects.
+            let mut encoded: HashMap<(u32, u32, u32, u32), Option<Vec<u8>>> = HashMap::new();
             for mode in [Mode::View, Mode::Control] {
                 let viewers = crate::remote_view::state(mode)
                     .lock()
@@ -170,7 +184,12 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
                     }
                     let pngs: Vec<Vec<u8>> = rects
                         .iter()
-                        .filter_map(|r| encode_rect(&image, *r))
+                        .filter_map(|r| {
+                            encoded
+                                .entry(*r)
+                                .or_insert_with(|| encode_rect(&image, *r))
+                                .clone()
+                        })
                         .collect();
                     if pngs.len() != rects.len() {
                         continue;

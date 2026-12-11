@@ -3364,6 +3364,9 @@ impl Render for TerminalView {
             .on_drop(cx.listener(|this, paths: &ExternalPaths, _, cx| this.dropped(paths.paths().to_vec(), cx)))
             .on_drop(cx.listener(Self::dropped_from_mod))
             .on_scroll(cx.listener(Self::scroll))
+            // Text area: a text cursor, and a hand over a link (the
+            // later request wins when both apply).
+            .cursor(CursorStyle::IBeam)
             .when(self.link.is_some(), |d| d.cursor_pointer())
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if !hovered {

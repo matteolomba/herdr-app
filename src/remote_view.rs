@@ -576,7 +576,7 @@ fn respond_bytes(
     body: &[u8],
 ) {
     let head = format!(
-        "HTTP/1.1 {code} {reason}\r\ncontent-type: {}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        "HTTP/1.1 {code} {reason}\r\ncontent-type: {}\r\ncontent-length: {}\r\ncache-control: no-store\r\nconnection: close\r\n\r\n",
         String::from_utf8_lossy(content_type),
         body.len()
     );
@@ -913,6 +913,11 @@ impl ModeState {
     /// Drains the viewers that still need a full first frame.
     pub fn take_full(&mut self) -> Vec<ViewerId> {
         self.needs_full.drain().collect()
+    }
+
+    /// Whether some viewer still waits for its full first frame.
+    pub fn full_pending(&self) -> bool {
+        !self.needs_full.is_empty()
     }
 }
 

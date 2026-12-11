@@ -3353,6 +3353,12 @@ impl Window {
             .unwrap_or(CursorStyle::Arrow)
     }
 
+    /// Whether the next draw would produce a new frame: the window is
+    /// dirty or a view asked for a repaint.
+    pub fn needs_redraw(&self) -> bool {
+        self.invalidator.is_dirty() || !self.dirty_views.is_empty()
+    }
+
     /// Returns whether or not the window is currently fullscreen
     pub fn is_fullscreen(&self) -> bool {
         self.platform_window.is_fullscreen()
