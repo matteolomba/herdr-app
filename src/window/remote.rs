@@ -25,8 +25,12 @@ const MIN_FRAME_INTERVAL: Duration = Duration::from_millis(66);
 /// Animation rate while only watching (no recent input): a heartbeat
 /// for spinners, at a third of the cost. Input renders at once.
 const IDLE_FRAME_INTERVAL: Duration = Duration::from_millis(200);
-/// How long after the last input the faster rate applies.
+/// Rate when nothing was touched for a while: output still lands
+/// within half a second, at a tenth of the active cost.
+const STILL_FRAME_INTERVAL: Duration = Duration::from_millis(500);
+/// How long after the last input the faster rates apply.
 const ACTIVE_WINDOW: Duration = Duration::from_secs(2);
+const WATCH_WINDOW: Duration = Duration::from_secs(30);
 
 /// Last frame sent per mode, for row-diff computation.
 struct FrameState {
@@ -74,6 +78,11 @@ fn encode_rect(image: &image::RgbaImage, rect: (u32, u32, u32, u32)) -> Option<V
     let (x, y, w, h) = rect;
     if w == 0 || h == 0 {
         return None;
+    }
+    // Full-frame rects (first frame, resize) encode in place instead
+    // of copying the whole image first.
+    if x == 0 && y == 0 && w == image.width() && h == image.height() {
+        return crate::control::encode_png_fast(image).ok();
     }
     let cropped = image::imageops::crop_imm(image, x, y, w, h).to_image();
     crate::control::encode_png_fast(&cropped).ok()
@@ -146,7 +155,8 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
             }
             let interval = match last_input {
                 Some(t) if t.elapsed() < ACTIVE_WINDOW => MIN_FRAME_INTERVAL,
-                _ => IDLE_FRAME_INTERVAL,
+                Some(t) if t.elapsed() < WATCH_WINDOW => IDLE_FRAME_INTERVAL,
+                _ => STILL_FRAME_INTERVAL,
             };
             let due = last_capture
                 .map(|t: Instant| t.elapsed() >= interval)
