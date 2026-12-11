@@ -468,15 +468,25 @@ pub fn sync_from_person(person: &crate::settings::Person) {
 
 /// Enqueues one frame for one viewer; drops it when the queue is full
 /// (coalescing: the next capture supersedes it).
-pub fn send_frame(mode: Mode, viewer: ViewerId, header: String, pngs: Vec<Vec<u8>>) {
+pub fn send_frame(mode: Mode, viewer: ViewerId, header: String, pngs: Vec<Vec<u8>>) -> bool {
     let shared = state(mode);
     let tx = {
         let st = shared.lock().unwrap_or_else(|e| e.into_inner());
         st.writers.get(&viewer).cloned()
     };
-    if let Some(tx) = tx {
-        let _ = tx.try_send(OutMessage::Frame { header, pngs });
+    match tx {
+        Some(tx) => tx.try_send(OutMessage::Frame { header, pngs }).is_ok(),
+        None => false,
     }
+}
+
+/// Marks a viewer as needing a full frame (its last diff was dropped).
+pub fn mark_full(mode: Mode, viewer: ViewerId) {
+    state(mode)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .needs_full
+        .insert(viewer);
 }
 
 /// Closes one viewer of a mode (the `remote.disconnect` command).
@@ -733,7 +743,9 @@ fn serve_viewer(
     identity: Option<String>,
 ) {
     let _ = ws.get_ref().set_nonblocking(true);
-    let (out_tx, out_rx) = std::sync::mpsc::sync_channel::<OutMessage>(4);
+    // One queued message: a slow viewer drops frames instead of
+    // building a stale backlog; dropped diffs retry as full frames.
+    let (out_tx, out_rx) = std::sync::mpsc::sync_channel::<OutMessage>(1);
     let viewer = {
         let shared = state(config.mode);
         let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());

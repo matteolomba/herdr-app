@@ -140,18 +140,28 @@ function fit() {
 }
 window.addEventListener("resize", fit);
 
-async function drawFrame(header, blob) {
+let frameGen = 0;
+async function drawFrame(header, blob, gen) {
   if (header.w !== canvas.width || header.h !== canvas.height) {
     canvas.width = header.w; canvas.height = header.h;
   }
   imgW = header.w; imgH = header.h; fit();
   const pngs = splitPngs(blob);
-  for (let i = 0; i < header.rects.length && i < pngs.length; i++) {
-    const [x, y] = header.rects[i];
-    const bmp = await createImageBitmap(new Blob([pngs[i]], { type: "image/png" }));
-    ctx.drawImage(bmp, x, y);
-    bmp.close();
+  const n = Math.min(header.rects.length, pngs.length);
+  // Decode rects in parallel; if a newer frame superseded this one
+  // while decoding, drop the paint instead of drawing stale pixels.
+  const bmps = await Promise.all(
+    pngs.slice(0, n).map((p) => createImageBitmap(new Blob([p], { type: "image/png" })))
+  );
+  if (gen !== frameGen) {
+    for (const bmp of bmps) bmp.close();
+    return;
   }
+  for (let i = 0; i < n; i++) {
+    const [x, y] = header.rects[i];
+    ctx.drawImage(bmps[i], x, y);
+  }
+  for (const bmp of bmps) bmp.close();
 }
 
 let ws = null;
@@ -171,6 +181,7 @@ function connect() {
         setStatus(MODE + (m.identity ? " — " + m.identity : "") + (CONTROL ? "" : " (watch only)"));
       } else if (m.t === "frame") {
         pending = m;
+        frameGen++;
         appCursor = m.cursor || "default";
         if (!dragging) canvas.style.cursor = appCursor;
       } else if (m.t === "cursor") {
@@ -184,8 +195,8 @@ function connect() {
         ws.close();
       }
     } else if (pending) {
-      const header = pending; pending = null;
-      drawFrame(header, ev.data).catch(() => {});
+      const header = pending; const gen = frameGen; pending = null;
+      drawFrame(header, ev.data, gen).catch(() => {});
     }
   };
   ws.onclose = () => {

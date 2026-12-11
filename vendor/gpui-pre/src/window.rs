@@ -8376,9 +8376,10 @@ impl AnyWindowHandle {
         anyhow::ensure!(!draw_in_progress(), "cannot capture window image during draw");
 
         // HERDR: separate update closures flush App effects between phases;
-        // two passes bound animation cascades; schedule/wake re-arms presentation
+        // one pass per capture (the next capture settles any cascade, at
+        // most one poll later); schedule/wake re-arms presentation
         // because draw() sets needs_present without calling present().
-        for _ in 0..2 {
+        for _ in 0..1 {
             self.update(cx, |_, window, cx| -> anyhow::Result<()> {
                 anyhow::ensure!(
                     window.rendered_frame_size.is_some(),

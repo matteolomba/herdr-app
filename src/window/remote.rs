@@ -175,9 +175,11 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
             let scale = handle
                 .update(cx, |_, window, _cx| window.scale_factor())
                 .unwrap_or(1.0);
+            let cap_t0 = Instant::now();
             let Some(image) = crate::control::capture_rgba(handle, cx).ok() else {
                 continue;
             };
+            let draw_ms = cap_t0.elapsed().as_millis();
             let cursor = handle
                 .update(cx, |_, window, cx| {
                     crate::remote_view::cursor_css(window.app_cursor_style(cx))
@@ -189,7 +191,10 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
             }
             crate::remote_view::set_frame_geometry(scale);
             let (w, h) = (image.width(), image.height());
+            let hash_t0 = Instant::now();
             let rows = row_hashes(&image);
+            let hash_ms = hash_t0.elapsed().as_millis();
+            let enc_t0 = Instant::now();
             // One encode per changed rect per tick, shared by every
             // viewer that needs the same rects.
             let mut encoded: HashMap<(u32, u32, u32, u32), Option<Vec<u8>>> = HashMap::new();
@@ -246,7 +251,9 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
                         "cursor": cursor,
                     })
                     .to_string();
-                    crate::remote_view::send_frame(mode, viewer.id, header, pngs);
+                    if !crate::remote_view::send_frame(mode, viewer.id, header, pngs) {
+                        crate::remote_view::mark_full(mode, viewer.id);
+                    }
                 }
                 last.insert(
                     mode,
@@ -256,6 +263,10 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
                         h,
                     },
                 );
+            }
+            let enc_ms = enc_t0.elapsed().as_millis();
+            if draw_ms + hash_ms + enc_ms > 80 {
+                tracing::warn!(draw_ms, hash_ms, enc_ms, "slow remote capture tick");
             }
         }
     }));
