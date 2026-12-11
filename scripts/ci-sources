@@ -46,6 +46,11 @@ case "${1:-}" in
     # (macOS awk can't print NUL: one name per line, tr makes them NUL-separated.)
     awk -F'\t' 'NR == FNR { seen[$2] = $1; next } seen[$2] == $1 { print $2 }' "$note" "$now" \
       | tr '\n' '\0' | xargs -0 -r touch -h -t "$old"
+    # Changed or new files: now, so Cargo sees them newer than the
+    # restored outputs (the cache is extracted after the checkout, so
+    # the checkout time alone would look stale).
+    awk -F'\t' 'NR == FNR { seen[$2] = $1; next } seen[$2] != $1 { print $2 }' "$note" "$now" \
+      | tr '\n' '\0' | xargs -0 -r touch -h
     # Folders: old too, except those that lost a file (Cargo scans watched
     # folders, so a deletion has to show).
     git ls-files --recurse-submodules | awk -F/ '{ p = ""; for (i = 1; i < NF; i++) { p = p (i > 1 ? "/" : "") $i; print p } }' \

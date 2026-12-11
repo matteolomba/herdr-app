@@ -921,6 +921,14 @@ impl ModeState {
     }
 }
 
+/// Whether some viewer of this mode still waits for its full first frame.
+pub fn full_pending(mode: Mode) -> bool {
+    state(mode)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .full_pending()
+}
+
 /// Both modes' status for the mods API (`remoteStatus`) and the Settings UI.
 pub fn statuses() -> serde_json::Value {
     serde_json::json!({ "view": status(Mode::View), "control": status(Mode::Control) })
