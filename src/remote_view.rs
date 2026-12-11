@@ -518,6 +518,13 @@ pub fn broadcast_open(url: &str) {
     broadcast_text(Mode::Control, msg);
 }
 
+/// Tells every control viewer's browser which CSS cursor to show
+/// (sent when it changes, so hover feedback needs no repainted frame).
+pub fn broadcast_cursor(css: &str) {
+    let msg = serde_json::json!({ "t": "cursor", "cursor": css }).to_string();
+    broadcast_text(Mode::Control, msg);
+}
+
 fn broadcast_text(mode: Mode, msg: String) {
     let shared = state(mode);
     let writers: Vec<_> = {

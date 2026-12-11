@@ -90,6 +90,9 @@ function connect() {
         pending = m;
         appCursor = m.cursor || "default";
         if (!dragging) canvas.style.cursor = appCursor;
+      } else if (m.t === "cursor") {
+        appCursor = m.cursor || "default";
+        if (!dragging) canvas.style.cursor = appCursor;
       } else if (m.t === "clipboard") {
         try { await navigator.clipboard.writeText(m.text); } catch {}
       } else if (m.t === "open") {
@@ -148,8 +151,9 @@ if (CONTROL) {
     sendObj({ t: "mouse", kind: "up", x: p.x, y: p.y, button: e.button, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
   });
   canvas.addEventListener("mousemove", (e) => {
-    if (!e.buttons) return;
     const p = imagePos(e); if (!p) return;
+    // Hover moves are forwarded too: the app's hover state (and its
+    // cursor) only updates from the pointer position it receives.
     sendObj({ t: "mouse", kind: "move", x: p.x, y: p.y, button: 0, buttons: e.buttons, ctrl: e.ctrlKey, meta: e.metaKey, alt: e.altKey, shift: e.shiftKey });
   });
   canvas.addEventListener("wheel", (e) => {

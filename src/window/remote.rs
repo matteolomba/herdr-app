@@ -99,6 +99,7 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
 
     tasks.push(cx.spawn_in(window, async move |_this, cx| {
         let mut last: HashMap<Mode, FrameState> = HashMap::new();
+        let mut last_cursor: Option<&'static str> = None;
         loop {
             cx.background_executor()
                 .timer(Duration::from_millis(33))
@@ -130,6 +131,10 @@ pub fn spawn_loops(window: &mut Window, cx: &mut Context<AppWindow>) -> Vec<Task
                     crate::remote_view::cursor_css(window.app_cursor_style(cx))
                 })
                 .unwrap_or("default");
+            if last_cursor != Some(cursor) {
+                crate::remote_view::broadcast_cursor(cursor);
+                last_cursor = Some(cursor);
+            }
             crate::remote_view::set_frame_geometry(scale);
             let (w, h) = (image.width(), image.height());
             let rows = row_hashes(&image);
